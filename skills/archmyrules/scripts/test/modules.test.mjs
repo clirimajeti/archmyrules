@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { listFiles } from '../paths.mjs';
+import { findPackages, findModules, publicApi, isInternalImport, findLayers } from '../modules.mjs';
+
+const fx = (name) => fileURLToPath(new URL(`./fixtures/${name}/`, import.meta.url));
+const EXTS = ['.ts', '.tsx', '.js', '.kt', '.java', '.py'];
+const tmp = (files) => {
+  const root = mkdtempSync(join(tmpdir(), 'arch-mod-'));
+  for (const [f, c] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), c);
+  }
+  return root;
+};
+
+test('monorepo: pnpm packages and gradle subprojects with stacks', () => {
+  const pkgs = findPackages(fx('monorepo'));
+  assert.deepEqual(pkgs, [
+    { name: 'billing', path: 'billing', stack: 'jvm' },
+    { name: '@m/shared', path: 'packages/shared', stack: 'ts' },
+    { name: '@m/web', path: 'packages/web', stack: 'ts' },
+    { name: 'services:orders', path: 'services/orders', stack: 'jvm' },
+  ]);
+});
+
+test('root given with a trailing separator or relative form is normalised', () => {
+  assert.equal(findPackages(fx('monorepo') + '/../monorepo/').length, 4);
+});
+
+test('package.json workspaces, nx project.json, maven modules, gradle groovy include', () => {
+  const root = tmp({
+    'package.json': '{"workspaces":["apps/*"]}', 'apps/x/package.json': '{}',
+    'nx.json': '{}', 'libs/l/project.json': '{"name":"lib-l"}',
+    'pom.xml': '<project><modules><module>core</module><module>web</module></modules></project>', 'core/pom.xml': '<project/>',
+    'settings.gradle': "include 'g1', ':g2:sub'\n",
+  });
+  const got = Object.fromEntries(findPackages(root).map((p) => [p.path, `${p.name}|${p.stack}`]));
+  assert.equal(got['apps/x'], 'x|ts');
+  assert.equal(got['libs/l'], 'lib-l|ts');
+  assert.equal(got.core, 'core|jvm');
+  assert.equal(got.web, 'web|jvm');
+  assert.equal(got.g1, 'g1|jvm');
+  assert.equal(got['g2/sub'], 'g2:sub|jvm');
+});
+
+test('no workspace gives one package at the root named after the directory', () => {
+  const root = tmp({ 'src/a.ts': '' });
+  const pkgs = findPackages(root);
+  assert.equal(pkgs.length, 1);
+  assert.equal(pkgs[0].path, '');
+  assert.equal(pkgs[0].name, root.split(/[\\/]/).pop());
+});
+
+test('src/features gives two modules, not guessed', () => {
+  const root = fx('modules-ts');
+  const r = findModules({ name: 'p', path: '', stack: 'ts' }, listFiles(root, EXTS));
+  assert.equal(r.root, 'src/features');
+  assert.equal(r.guessed, false);
+  assert.deepEqual(r.modules.map((m) => [m.name, m.path, m.publicApi]), [
+    ['billing', 'src/features/billing', ['src/features/billing/index.ts']],
+    ['orders', 'src/features/orders', ['src/features/orders/index.ts']],
+  ]);
+});
+
+test('flat src gives one module per folder, guessed', () => {
+  const root = fx('flat');
+  const r = findModules({ name: 'p', path: '', stack: 'ts' }, listFiles(root, EXTS));
+  assert.deepEqual(r.modules.map((m) => m.name), ['a', 'b', 'c']);
+  assert.equal(r.guessed, true);
+  assert.equal(r.root, 'src');
+});
+
+test('package path scopes the files and module paths stay repo-relative', () => {
+  const files = ['pk/src/modules/a/index.ts', 'pk/src/modules/b/x.ts', 'other/src/modules/z/x.ts'];
+  const r = findModules({ name: 'pk', path: 'pk', stack: 'ts' }, files);
+  assert.equal(r.root, 'pk/src/modules');
+  assert.deepEqual(r.modules.map((m) => m.path), ['pk/src/modules/a', 'pk/src/modules/b']);
+});
+
+test('jvm modules are the children of the base package', () => {
+  const files = [
+    'src/main/kotlin/com/acme/orders/api/OrderApi.kt', 'src/main/kotlin/com/acme/orders/Impl.kt',
+    'src/main/kotlin/com/acme/billing/Billing.kt', 'src/main/kotlin/com/acme/billing/Other.kt',
+  ];
+  const r = findModules({ name: 'p', path: '', stack: 'jvm' }, files);
+  assert.equal(r.root, 'src/main/kotlin/com/acme');
+  assert.equal(r.guessed, false);
+  const by = Object.fromEntries(r.modules.map((m) => [m.name, m.publicApi]));
+  assert.deepEqual(by.orders, ['src/main/kotlin/com/acme/orders/api/OrderApi.kt']);
+  assert.deepEqual(by.billing, ['src/main/kotlin/com/acme/billing/Billing.kt', 'src/main/kotlin/com/acme/billing/Other.kt']);
+});
+
+test('publicApi: java without api package has none, python uses __init__.py', () => {
+  assert.deepEqual(publicApi({ path: 'a/m' }, 'jvm', ['a/m/X.java']), []);
+  assert.deepEqual(publicApi({ path: 'a/m' }, 'python', ['a/m/__init__.py', 'a/m/x.py']), ['a/m/__init__.py']);
+  assert.deepEqual(publicApi({ path: 'a/m' }, 'ts', ['a/m/index.tsx', 'a/m/sub/index.ts']), ['a/m/index.tsx']);
+});
+
+test('internal import: public entry is fine, deep file is internal', () => {
+  const files = ['src/orders/x.ts', 'src/billing/index.ts', 'src/billing/db/q.ts'];
+  const { modules } = findModules({ name: 'p', path: '', stack: 'ts' }, files);
+  const e = (from, to) => ({ from, to, spec: '', line: 1, kind: 'import', external: false });
+  assert.equal(isInternalImport(e('src/orders/x.ts', 'src/billing/index.ts'), modules), false);
+  assert.equal(isInternalImport(e('src/orders/x.ts', 'src/billing/db/q.ts'), modules), true);
+  assert.equal(isInternalImport(e('src/billing/index.ts', 'src/billing/db/q.ts'), modules), false);
+  assert.equal(isInternalImport(e('src/orders/x.ts', null), modules), false);
+});
+
+test('layers from folder names', () => {
+  const files = ['src/orders/web/OrderController.kt', 'src/orders/repository/OrderRepo.kt', 'src/orders/Misc.kt'];
+  assert.deepEqual(findLayers({ name: 'p', path: '', stack: 'jvm' }, files), [
+    { name: 'web', paths: ['src/orders/web'] },
+    { name: 'infrastructure', paths: ['src/orders/repository'] },
+  ]);
+});
