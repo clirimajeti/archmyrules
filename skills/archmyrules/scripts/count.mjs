@@ -54,6 +54,39 @@ export function layerProposals(dirs, layers, { full = false } = {}) {
   return out;
 }
 
+// The layer order the `rule` and `ask` layer proposals imply, top layer first; null unless they form one chain.
+export function layerOrder(proposals) {
+  const kept = proposals.filter((p) => p.kind === 'layer' && p.status !== 'none');
+  const names = [...new Set(kept.flatMap((p) => [p.from, p.to]))].sort();
+  const order = [];
+  const left = new Set(names);
+  while (left.size) {
+    const tops = [...left].filter((n) => !kept.some((p) => p.to === n && left.has(p.from)));
+    if (tops.length !== 1) return null;
+    order.push(tops[0]);
+    left.delete(tops[0]);
+  }
+  return order.length ? order : null;
+}
+
+// Edges that go down one layer follow the strict order; edges that go down over a layer or more are against it.
+export function skipProposal(edges, layerOf, order, { full = false } = {}) {
+  if (!order || order.length < 3) return null;
+  let follow = 0;
+  const against = [];
+  for (const e of edges) {
+    if (!e.to || e.external) continue;
+    const a = order.indexOf(layerOf(e.from));
+    const b = order.indexOf(layerOf(e.to));
+    if (a < 0 || b < 0) continue;
+    const gap = b - a;
+    if (gap === 1) follow++;
+    else if (gap > 1) against.push({ from: e.from, to: e.to, line: e.line });
+  }
+  if (follow + against.length === 0) return null;
+  return proposal('skip', order[0], order[order.length - 1], follow, against.length, against, full);
+}
+
 // Modules without a public API are skipped: every import into them would count as internal.
 export function boundaryProposals(edges, modules, { full = false } = {}) {
   const tally = new Map();
@@ -126,8 +159,12 @@ export function countSections(scan, packages, files, { findModules, findLayers }
     const found = findModules(pkg, mine);
     const layers = findLayers(pkg, mine);
     const moduleDirs = directions(edges, (f) => moduleOf(f, found.modules)?.path ?? null);
+    const layerProps = layerProposals(directions(edges, (f) => layerOf(f, layers)), layers, { full });
+    const order = layerOrder(layerProps);
+    const skip = skipProposal(edges, (f) => layerOf(f, layers), order, { full });
     const proposals = [
-      ...layerProposals(directions(edges, (f) => layerOf(f, layers)), layers, { full }),
+      ...layerProps,
+      ...(skip ? [skip] : []),
       ...boundaryProposals(edges, found.modules, { full }),
     ];
     const pkgDirs = directions(scan.edges.filter((e) => pkgOf(e.from) === pkg), (f) => pkgOf(f)?.path ?? null);
@@ -136,7 +173,7 @@ export function countSections(scan, packages, files, { findModules, findLayers }
     const cycles = moduleCycles(moduleDirs);
     return {
       root: pkg.path, stack: pkg.stack, packages: [{ name: pkg.name, path: pkg.path }],
-      modules: found.modules, guessed: found.guessed, layers, proposals,
+      modules: found.modules, guessed: found.guessed, layers, layerOrder: order, proposals,
       cycles,
       ...(full ? { cycleEdges: cycleEdges(cycles, moduleDirs) } : {}),
       unresolved: edges.filter((e) => !e.to && !e.external).length,

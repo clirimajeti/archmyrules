@@ -73,7 +73,7 @@ Done when every source root has its stack, its tool (or "none") and its existing
 
 Run `count <dir> --full` once for the whole repo.
 It scans the imports, finds the packages, the modules with their public API and the layers, and counts every direction per import edge.
-It returns one section per package with `modules`, `guessed`, `layers`, `proposals`, module `cycles`, `noPublicApi`, `packageDirections` and `unresolved`, plus package-level `cycles` and `warnings`.
+It returns one section per package with `modules`, `guessed`, `layers`, `layerOrder`, `proposals`, module `cycles`, `noPublicApi`, `packageDirections` and `unresolved`, plus package-level `cycles` and `warnings`.
 `--full` adds the complete lists: `violations` on every proposal (all its `against` edges) and `cycleEdges` beside `cycles` (the import edges inside each cycle).
 Each proposal carries `status: 'rule' | 'ask' | 'none'` from the 95% and 80% thresholds, oriented along the majority direction.
 
@@ -109,9 +109,10 @@ Turn the count into the model, section by section:
 
 - Paths are plain repo-relative directories (`src/web`), never globs; the doc shows them as `src/web/**`.
   A module spread over several roots (a Java and a Kotlin tree) keeps all of them in `paths[]`.
-- `layers`: the count's layers, with `mayDependOn` from the layer proposals you keep.
+- `layers`: the count's layers, with `mayDependOn` from the layer proposals you keep: the next layer down only when the user accepts the skip proposal (strict layering), every layer below when they reject it (relaxed layering).
 - `rules`: one per kept proposal, plus each existing rule from step 1 with `source: 'existing'` and its own tool, plus each doc statement that becomes a rule.
   Proposals with `status: 'rule'` go in; `ask` proposals, boundaries of guessed modules and cycles are questions in step 6 and go in once the user says yes.
+  The skip proposal is always a question, whatever its status: yes writes the skip rules, no leaves layering relaxed (inference.md).
 - `id`: kebab-case, stable, unique in the file (`application-no-web`, `billing-public-api`, `no-module-cycles`); prefix the section when two sections would clash.
   Rule messages link to it as `docs/architecture.md#rule-<id>` (or the `--doc` path).
 - `text` says the rule; `reason` says why (the doc statement, or the share it was inferred from).
@@ -151,6 +152,7 @@ Then ask in one `AskUserQuestion` call, up to 4 questions per round, recommended
 - each **doc conflict**, single-select: "Enforce the doc" (today's code goes into the baseline) or "Update the doc to match the code" (the doc line changes in step 11, with its own yes).
 - **guessed modules**: "I took each folder under `src/` as a module: a, b, c. Is that right?", with the other likely root as an option.
 - the **`ask` proposals** (80-95%), multi-select: "Mostly followed, which should I enforce?", each with its share and violation count.
+- the **skip proposal**, single-select: "Does each layer use only the layer below it?" with "Yes, strict layers" (the skip edges go into the baseline) or "No, any layer below is fine"; recommend by its status.
 - **cycles**: their count and edges first, then "Enforce no cycles (the N edges go into the baseline)" or "Not now".
 - each module in `noPublicApi`: "billing has no `index.ts`: name its public API, or leave billing without a boundary rule?"
 

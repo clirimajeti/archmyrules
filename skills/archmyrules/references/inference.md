@@ -49,6 +49,16 @@ Each proposal is `{ kind, from, to, follow, against, share, status, evidence, vi
   The rule it proposes forbids the minority direction: "infrastructure must not import web", with the 3 `against` edges as its violations.
   The kept proposal also adds `to` to the `mayDependOn` of `from`.
   A layer pair with no imports either way gets no proposal and no rule; add one only when a doc or the user asks for it.
+- **Skip proposal** (`kind: 'skip'`): present only when the `rule` and `ask` layer proposals form one chain (`layerOrder` in the section, top layer first, at least 3 layers); `layerOrder` is `null` for a cycle between layers or two layers with no path between them, and then there is no skip proposal.
+  `from` is the top layer and `to` the bottom one.
+  `follow` counts imports between neighbouring layers in the order, `against` counts imports that go down over at least one layer (web to infrastructure with application between).
+  Imports that go up are the layer proposals' concern and not counted here.
+  Its status comes from the same thresholds.
+  Ask it as one question, "does each layer use only the layer below it?", recommend "yes" for `rule` and "enforce it?" for `ask`.
+  Yes means strict layering: `mayDependOn` of each layer holds only the next layer down, and each skip edge in `violations` is a violation of a `<top>-no-skip` rule.
+  No means relaxed layering: `mayDependOn` holds every layer below, and no skip rule is written.
+  With `none` (skips are common), say the code uses relaxed layering and write no skip rule.
+  Without a skip proposal, `mayDependOn` follows the layer proposals alone.
 - **Boundary proposal** (`kind: 'boundary'`): `from` is `*`, `to` is the module path.
   `follow` counts imports from other modules into its public API, `against` imports into its internals.
   The rule it proposes: "other modules import `<module>` only through its public API".

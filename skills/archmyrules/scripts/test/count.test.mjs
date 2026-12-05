@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { directions, layerProposals, boundaryProposals, moduleCycles } from '../count.mjs';
+import { directions, layerProposals, boundaryProposals, moduleCycles, layerOrder, skipProposal } from '../count.mjs';
 
 const layers = [{ name: 'web', paths: ['web'] }, { name: 'application', paths: ['app'] }];
 const mk = (from, to, n) => Array.from({ length: n }, (_, i) => ({ from: `${from}/f${i}.ts`, to: `${to}/g${i}.ts`, line: i + 1 }));
@@ -172,4 +172,70 @@ test('count CLI --full: package cycles carry their cross-package edges', () => {
     { from: 'packages/a/src/x.ts', to: 'packages/b/src/y.ts', line: 1 },
     { from: 'packages/b/src/y.ts', to: 'packages/a/src/x.ts', line: 1 },
   ]]);
+});
+
+const L3 = [{ name: 'web', paths: ['web'] }, { name: 'application', paths: ['app'] }, { name: 'infrastructure', paths: ['infra'] }];
+const layerOf3 = (f) => (f.startsWith('web/') ? 'web' : f.startsWith('app/') ? 'application' : f.startsWith('infra/') ? 'infrastructure' : null);
+const order3 = ['web', 'application', 'infrastructure'];
+const adjacent = (n) => [...mk('web', 'app', n / 2), ...mk('app', 'infra', n / 2)];
+const skips = (n) => Array.from({ length: n }, (_, i) => ({ from: `web/s${i}.ts`, to: `infra/t${i}.ts`, line: i + 1 }));
+const proposals3 = (edges) => layerProposals(directions(edges, layerOf3), L3);
+
+test('skipProposal: 40 adjacent and 1 skip edge is a rule with 1 evidence edge', () => {
+  const p = skipProposal([...adjacent(40), ...skips(1)], layerOf3, order3);
+  assert.deepEqual([p.kind, p.from, p.to, p.follow, p.against, p.status], ['skip', 'web', 'infrastructure', 40, 1, 'rule']);
+  assert.equal(p.evidence.length, 1);
+  assert.deepEqual(p.evidence[0], { from: 'web/s0.ts', to: 'infra/t0.ts', line: 1 });
+  assert.equal('violations' in p, false);
+});
+
+test('skipProposal: 40 adjacent and 6 skip edges (0.87) is a question', () => {
+  assert.equal(skipProposal([...adjacent(40), ...skips(6)], layerOf3, order3).status, 'ask');
+});
+
+test('skipProposal: fewer than 3 layers gives null', () => {
+  assert.equal(skipProposal(mk('web', 'app', 5), layerOf3, ['web', 'application']), null);
+});
+
+test('skipProposal ignores upward, unresolved and external edges; --full lists every skip edge', () => {
+  const noise = [...mk('app', 'web', 3), { from: 'web/x.ts', to: null, line: 1 }, { from: 'web/x.ts', to: 'infra/z.ts', external: true, line: 2 }];
+  const edges = [...adjacent(40), ...noise, ...skips(25)];
+  const plain = skipProposal(edges, layerOf3, order3);
+  assert.deepEqual([plain.follow, plain.against, plain.evidence.length, 'violations' in plain], [40, 25, 20, false]);
+  const full = skipProposal(edges, layerOf3, order3, { full: true });
+  assert.equal(full.violations.length, 25);
+  assert.equal(full.evidence.length, 20);
+});
+
+test('layerOrder: a chain gives the order, a cycle or a gap gives null', () => {
+  assert.deepEqual(layerOrder(proposals3(adjacent(40))), order3);
+  assert.deepEqual(layerOrder(proposals3([...adjacent(40), ...skips(1)])), order3);
+  const cycle = proposals3([...mk('web', 'app', 10), ...mk('app', 'infra', 10), ...mk('infra', 'web', 10)]);
+  assert.equal(layerOrder(cycle), null);
+  assert.equal(layerOrder(proposals3([...mk('web', 'app', 10), ...mk('web', 'infra', 10)])), null);
+  assert.equal(layerOrder([]), null);
+});
+
+test('count CLI: layerOrder and a skip proposal; none when the layer directions form a cycle', () => {
+  const run = (files) => {
+    const root = mkdtempSync(join(tmpdir(), 'amr-skip-'));
+    for (const [p, s] of Object.entries(files)) { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); }
+    const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'archmyrules.mjs');
+    return JSON.parse(execFileSync('node', [cli, 'count', root, '--full'], { encoding: 'utf8' })).sections[0];
+  };
+  const chain = {};
+  for (let i = 0; i < 10; i++) {
+    chain[`src/web/w${i}.ts`] = "import '../application/a0'\n";
+    chain[`src/application/a${i}.ts`] = "import '../infrastructure/i0'\n";
+    chain[`src/infrastructure/i${i}.ts`] = 'export {};\n';
+  }
+  chain['src/web/skip.ts'] = "import '../infrastructure/i1'\n";
+  const s = run(chain);
+  assert.deepEqual(s.layerOrder, ['web', 'application', 'infrastructure']);
+  const skip = s.proposals.find((p) => p.kind === 'skip');
+  assert.deepEqual([skip.from, skip.to, skip.follow, skip.against, skip.status], ['web', 'infrastructure', 20, 1, 'rule']);
+  assert.equal(skip.violations.length, 1);
+  const cyc = run({ 'src/web/a.ts': "import '../application/a'\n", 'src/application/a.ts': "import '../infrastructure/a'\n", 'src/infrastructure/a.ts': "import '../web/a'\n" });
+  assert.equal(cyc.layerOrder, null);
+  assert.equal(cyc.proposals.some((p) => p.kind === 'skip'), false);
 });
