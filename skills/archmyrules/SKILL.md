@@ -45,7 +45,9 @@ An existing rule that looks wrong (the code mostly does what it forbids, or noth
 It also hands over the mode, the agent docs and the decision records it already found; reuse them instead of detecting them again.
 Run alone, run every step.
 
-**Nobody to answer** (headless, CI, "I'm not around, go with your recommendations"): keep `status: draft`, build only `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules, and list everything else in the report: the 80-95% questions, guessed modules, cycles, doc conflicts, new dependencies and agent-doc edits.
+**Nobody to answer** means no one can reply: a headless or CI run, or a user who says they are away ("I'm not around, go with your recommendations").
+"Go ahead with your recommendations" from a user who is present is automatic mode, not this case: step 6 still asks its questions, because both modes confirm the doc.
+With nobody to answer, keep `status: draft`, build only `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules, and list everything else in the report: the 80-95% questions, guessed modules, cycles, doc conflicts, new dependencies and agent-doc edits.
 A stack whose tool would be a new dependency gets no rules in that run.
 
 ## 1. Detect
