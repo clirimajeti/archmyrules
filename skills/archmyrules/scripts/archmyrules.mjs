@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-import { existsSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { listFiles } from './paths.mjs';
 import { scanJvm } from './scan-jvm.mjs';
 import { scanTs } from './scan-ts.mjs';
 import { scanPython } from './scan-python.mjs';
 import { findLayers, findModules, findPackages } from './modules.mjs';
 import { countSections } from './count.mjs';
+import { readModel, renderDoc } from './model.mjs';
 
 const TS_EXT = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'];
 
@@ -38,7 +39,7 @@ function scanRepo(root) {
   return { stacks, edges, unresolved, ...(warnings.length ? { warnings } : {}) };
 }
 
-const [cmd, dir] = process.argv.slice(2);
+const [cmd, dir, ...rest] = process.argv.slice(2);
 
 if (cmd === 'scan' || cmd === 'count') {
   if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) {
@@ -54,7 +55,36 @@ if (cmd === 'scan' || cmd === 'count') {
     const { sections, cycles } = countSections(scan, findPackages(root), files, { findModules, findLayers });
     console.log(JSON.stringify({ sections, cycles, ...(scan.warnings ? { warnings: scan.warnings } : {}) }));
   }
+} else if (cmd === 'draft') {
+  if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) {
+    console.error(`archmyrules: directory not found: ${dir ?? '(none)'}`);
+    process.exit(2);
+  }
+  const docPath = join(resolve(dir), 'docs', 'architecture.md');
+  const mi = rest.indexOf('--model');
+  try {
+    let model;
+    if (mi >= 0) {
+      const file = rest[mi + 1];
+      if (!file || !existsSync(file)) throw new Error(`archmyrules: model file not found: ${file ?? '(none)'}`);
+      try {
+        model = JSON.parse(readFileSync(file, 'utf8'));
+      } catch (e) {
+        throw new Error(`archmyrules: the model block is not valid JSON: ${e.message}`);
+      }
+    } else {
+      if (!existsSync(docPath)) throw new Error('archmyrules: no --model file and no docs/architecture.md to re-render');
+      model = readModel(readFileSync(docPath, 'utf8'));
+      if (!model) throw new Error('archmyrules: docs/architecture.md has no model block');
+    }
+    mkdirSync(join(resolve(dir), 'docs'), { recursive: true });
+    writeFileSync(docPath, renderDoc(model));
+    console.log(JSON.stringify({ written: 'docs/architecture.md' }));
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
 } else {
-  console.error('usage: archmyrules.mjs scan|count <dir>');
+  console.error('usage: archmyrules.mjs scan|count|draft <dir> [--model <file>]');
   process.exit(2);
 }
