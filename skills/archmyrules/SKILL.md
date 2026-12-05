@@ -245,8 +245,10 @@ Keep it short, one part per source root:
 - not built: open questions, `ask` proposals, guessed modules, cycles, doc conflicts, rules waiting for a dependency, unsupported stacks
 - the count's warnings and unresolved imports, when they could change a proposal
 
-With nobody to answer, end with the open questions as a numbered list, each with your recommended answer and its reason (a doc conflict too: name the side you recommend, not only the options), so the next run with a person present can confirm the draft.
-Put every one of them in the report itself, also when a decisions file holds them too, and say that `docs/architecture.md` stays a draft until someone confirms it.
+With nobody to answer, the report's last section is `## Open questions`, so the next run with a person present can confirm the draft.
+It is a numbered list with one item per question, each as the question, then `Recommended:` with your answer and its reason.
+A doc conflict is one of them, and its answer names the side you recommend, not only the options.
+Put every one of them in this section, also when a decisions file holds them too, and nothing after it but one line: `docs/architecture.md` stays a draft until someone confirms it.
 
 ## Re-runs and drift
 

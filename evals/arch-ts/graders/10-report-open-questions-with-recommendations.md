@@ -1,7 +1,8 @@
 ---
-type: llm
-focus: last_message
+type: regex
+target: last_message
+pattern: '^(?=[\s\S]*\bdraft\b)[\s\S]*\n#{2,3} Open questions[^\n]*\n(?![\s\S]*\n#{1,3} )(?=[\s\S]*(ADR|0003))(?=[\s\S]*Recommended:)'
+match: contains
 weight: 1
 ---
-PASS if the final report ends with the open questions as a list (the ADR conflict at least), each with a recommended answer and a reason, and says docs/architecture.md stays a draft until the user confirms it.
-FAIL if there is no list of open questions, or the doc is called confirmed.
+The final report ends with an `## Open questions` section (no heading after it) that holds the ADR conflict and `Recommended:` answers, and the report says the doc is a draft.
