@@ -69,3 +69,22 @@ test('without typescript: paths read by hand, unresolved counted', () => {
   assert.equal(m.find((e) => e.spec === 'lodash').external, true);
   assert.equal(r.unresolved, 2);
 });
+
+test('monorepo: per-package tsconfig, extends, solution config, workspace packages', () => {
+  const r = run('ts-monorepo');
+  const m = r.edges.filter((e) => e.from === 'packages/app/src/main.ts');
+  const to = (s) => m.find((e) => e.spec === s);
+  assert.equal(to('./util').to, 'packages/app/src/util.ts');
+  assert.equal(to('@org/lib').to, 'packages/lib/src/index.ts');
+  assert.equal(to('@org/lib').external, false);
+  assert.equal(to('@org/lib/extra').to, 'packages/lib/src/extra.ts');
+  assert.equal(to('@base/thing').to, 'packages/shared/src/thing.ts');
+  assert.equal(r.edges.find((e) => e.spec === '@/extra').to, 'packages/lib/src/extra.ts');
+  assert.equal(r.edges.find((e) => e.spec === '@t/b').to, 'packages/tools/src/b.ts');
+  for (const s of ['node:fs', 'fs/promises', 'left-pad']) assert.equal(to(s).external, true, s);
+  for (const s of ['#unknown', '@/nothing', 'not-declared']) {
+    assert.equal(to(s).to, null, s);
+    assert.equal(to(s).external, false, s);
+  }
+  assert.equal(r.unresolved, 3);
+});

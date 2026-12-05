@@ -20,15 +20,27 @@ export function scanPython(root) {
   if (run.error || run.status !== 0) {
     throw new Error(`python import scan failed: ${run.error?.message ?? run.stderr.trim()}`);
   }
-  const imports = JSON.parse(run.stdout);
+  const out = JSON.parse(run.stdout);
+  const imports = out.imports;
+  const stdlib = new Set(out.stdlib);
+  const warnings = [...out.warnings];
+  if (out.failed.length) {
+    const shown = out.failed.slice(0, 20).join(', ');
+    warnings.push(`${out.failed.length} Python file(s) did not parse, their imports are missing: ${shown}${out.failed.length > 20 ? ', ...' : ''}`);
+  }
 
   const files = new Set(listFiles(root, ['.py']));
-  // Source roots: the repo root, src/, and the folder above every top-level package.
+  const dirs = new Set();
+  for (const f of files) for (let d = dirname(f); d !== '.' && !dirs.has(d); d = dirname(d)) dirs.add(d);
+  const isDir = (p) => existsSync(join(root, p)) && statSync(join(root, p)).isDirectory();
+  // Source roots: the repo root, the pyproject src-layout dirs (src/ as fallback), and the folder
+  // above every package that has __init__.py. A folder with only loose scripts is not a root.
   const roots = new Set(['']);
-  if (existsSync(join(root, 'src')) && statSync(join(root, 'src')).isDirectory()) roots.add('src');
+  const srcDirs = out.srcDirs.filter(isDir);
+  for (const d of srcDirs.length ? srcDirs : ['src']) if (isDir(d)) roots.add(d);
   for (const f of files) {
     let dir = dirname(f);
-    if (dir === '.') continue;
+    if (dir === '.' || !files.has(`${dir}/__init__.py`)) continue;
     while (dir !== '.' && files.has(`${dir}/__init__.py`)) dir = dirname(dir);
     roots.add(dir === '.' ? '' : dir);
   }
@@ -46,7 +58,15 @@ export function scanPython(root) {
     for (const r of roots) { const hit = fileOf(r, parts); if (hit) return hit; }
     return null;
   };
-  const topInRepo = (name) => [...roots].some((r) => files.has(`${at(r, [name])}.py`) || [...files].some((f) => f.startsWith(`${at(r, [name])}/`)));
+  // folder without __init__.py (namespace package) in some root
+  const namespaceDir = (parts) => [...roots].some((r) => dirs.has(at(r, parts)));
+  const topNames = new Set();
+  for (const r of roots) {
+    for (const f of files) {
+      if (r && !f.startsWith(`${r}/`)) continue;
+      topNames.add((r ? f.slice(r.length + 1) : f).split('/')[0].replace(/\.py$/, ''));
+    }
+  }
 
   const edges = [];
   for (const im of imports) {
@@ -71,13 +91,16 @@ export function scanPython(root) {
       }
     } else {
       const mod = absolute(parts);
-      if (mod) {
+      if (stdlib.has(parts[0])) inRepo = false;
+      else if (mod || namespaceDir(parts)) {
         for (const n of im.names) {
           const sub = absolute([...parts, n]);
           if (sub) targets.push(sub);
         }
-        if (!targets.length) targets.push(mod);
-      } else inRepo = topInRepo(parts[0]);
+        if (!targets.length && mod) targets.push(mod);
+        if (!targets.length && !mod && !im.names.length) continue; // bare namespace package, no file
+        if (!targets.length && !mod && im.names.every((n) => namespaceDir([...parts, n]))) continue;
+      } else inRepo = topNames.has(parts[0]);
     }
     if (targets.length && targets.every((t) => t === im.from)) continue; // only imports itself
     targets = [...new Set(targets)].filter((t) => t !== im.from);
@@ -85,5 +108,5 @@ export function scanPython(root) {
     else edges.push({ ...base, to: null, external: im.level === 0 && !inRepo });
   }
   const unresolved = edges.filter((e) => e.to === null && !e.external).length;
-  return { edges, unresolved };
+  return { edges, unresolved, warnings };
 }

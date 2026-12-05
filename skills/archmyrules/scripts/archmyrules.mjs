@@ -30,7 +30,9 @@ if (cmd === 'scan') {
   if (listFiles(root, ['.py']).length) {
     stacks.push('python');
     try {
-      edges.push(...scanPython(root).edges);
+      const py = scanPython(root);
+      edges.push(...py.edges);
+      warnings.push(...py.warnings);
     } catch (e) {
       warnings.push(e.message);
     }

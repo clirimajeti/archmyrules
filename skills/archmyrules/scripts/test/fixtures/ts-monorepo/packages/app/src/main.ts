@@ -1,0 +1,10 @@
+import { u } from './util';
+import { l } from '@org/lib';
+import { e } from '@org/lib/extra';
+import { t } from '@base/thing';
+import unknown from '#unknown';
+import nope from '@/nothing';
+import fs from 'node:fs';
+import fsp from 'fs/promises';
+import pad from 'left-pad';
+import other from 'not-declared';

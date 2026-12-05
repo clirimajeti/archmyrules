@@ -1,1 +1,1 @@
-{ "name": "ts-fixture" }
+{ "name": "ts-fixture", "dependencies": { "react": "1" } }
