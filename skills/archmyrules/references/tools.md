@@ -1,0 +1,479 @@
+# Tools
+
+How each architecture rule from [`SKILL.md`](../SKILL.md) step 8 is written, verified, baselined and handed to the codemyrules feedback loop, per tool.
+The snippets use one example project; replace the paths, packages and ids with the model's.
+Follow the syntax of the tool version the project has installed: when its docs differ from a snippet here, its docs win.
+Never install a tool to try a snippet; run only what the project has installed, and add a tool only after the user's yes (SKILL.md step 7).
+
+## Detect
+
+| Tool | Signs it is set up |
+|---|---|
+| Nx | `nx.json`; `tags` in `project.json` or `"nx": { "tags": [...] }` in `package.json`; `@nx/enforce-module-boundaries` in the ESLint config |
+| eslint-plugin-boundaries | `eslint-plugin-boundaries` in `package.json`; `boundaries/elements` settings and `boundaries/*` rules in the ESLint config |
+| `import/no-restricted-paths` | `eslint-plugin-import` or `eslint-plugin-import-x` in `package.json`; the rule with `zones` in the ESLint config |
+| dependency-cruiser | `dependency-cruiser` in `package.json`; `.dependency-cruiser.{js,cjs,mjs,ts,cts,mts,json}`; `.dependency-cruiser-known-violations.json` |
+| import-linter | `import-linter` in the dev dependencies; `.importlinter`, `[importlinter]` in `setup.cfg`, or `[tool.importlinter]` in `pyproject.toml` |
+| ArchUnit | `com.tngtech.archunit` in the build file; test classes with `@AnalyzeClasses` or `ArchRule`; `archunit.properties`; a freeze store folder |
+| Konsist | `com.lemonappdev:konsist` in the build file; tests that call `Konsist.scopeFrom...` |
+
+The team's rules in these files are `source: 'existing'` in the model: read them, never change them.
+
+## Which tool
+
+The tool the project already runs first, then the workspace tool, then the standard tool for the stack:
+
+| Stack | Existing tool found | None found (a new dependency, needs the user's yes) |
+|---|---|---|
+| TS/JS monorepo with Nx | Nx `@nx/enforce-module-boundaries` for rules between projects | - |
+| TS/JS | dependency-cruiser, eslint-plugin-boundaries or `import/no-restricted-paths` | eslint-plugin-boundaries when ESLint 9.24 or later is set up, else dependency-cruiser |
+| Python | import-linter | import-linter, in the dev group of `pyproject.toml` |
+| Kotlin only | Konsist or ArchUnit | Konsist, `testImplementation` |
+| Java or mixed JVM | ArchUnit or Konsist | ArchUnit `archunit-junit5`, `testImplementation` |
+
+- Nx tags work between Nx projects only; layers and modules inside one project go to the TS/JS row.
+- An ESLint-based rule with open violations needs ESLint 9.24 or later, for bulk suppressions (below).
+  With older ESLint, a rule with no violations can still go into ESLint; a rule with violations goes to dependency-cruiser.
+- `eslint-plugin-import` or `eslint-plugin-import-x` already installed counts as an existing tool, so `import/no-restricted-paths` needs no new dependency.
+
+## Message form
+
+Every rule's message says the rule, the reason with its link, and the fix, in this order:
+
+> `<rule>`, `<reason>` (docs/architecture.md#rule-`<id>`). `<fix>`.
+
+For example: "application must not import web, web calls application and never the other way (docs/architecture.md#rule-application-no-web). Move the shared code into application or domain."
+Where a tool has no message field, the rule's name or the test's name carries the id.
+
+## Loop entries and protect
+
+Each section below ends with the `loop.json` linter entry and the `protect` paths that codemyrules installs (SKILL.md step 12).
+- `format`: `eslint`, `dependency-cruiser`, `import-linter` or `junit`.
+- `tier`: `fast` after every edit, `full` at the end of the turn.
+  A tool goes in the fast tier only as an installed binary whose run on one file takes under about 1 second; time it once.
+- `scope: "project"`: for tools that check the whole project and take no file list (import-linter, JVM tests).
+  Their `command` has no `{files}`, their tier is `full`, and their findings block only in files edited in that turn.
+- `protect` always holds `docs/architecture.md`, the files that hold the rules or tests, and every baseline file.
+
+---
+
+## ESLint bulk suppressions
+
+The baseline for every ESLint-based rule (eslint-plugin-boundaries, `import/no-restricted-paths`, Nx).
+They need ESLint 9.24 or later; check with `node_modules/.bin/eslint --version`.
+CI enforces the rules on new code; the ESLint suggestions layer is not used for architecture rules, because CI does not run it.
+
+- Only rules set to `"error"` are suppressed, so set every architecture rule to `"error"`.
+- Suppress only the architecture rules, not every error in the project:
+
+  ```bash
+  node_modules/.bin/eslint . --suppress-rule boundaries/dependencies
+  ```
+
+  `--suppress-all` suppresses every error of every rule; use it only when the architecture rules are the project's only open errors.
+- The suppressions go to `eslint-suppressions.json` in the project root, counted per file and rule.
+  A file that gets a new violation goes over its count, and ESLint reports it.
+- When the code drops a suppressed violation, run `eslint . --prune-suppressions` to shrink the file; until then ESLint reports the unused suppressions.
+- Verify before the file exists (SKILL.md step 9); to count again later, move it aside for one run.
+- Count hits from `--format json`: the messages of the rule's ESLint rule id whose text holds `#rule-<id>`, because several model rules share one ESLint rule.
+
+Protect: `eslint-suppressions.json`, the ESLint config files.
+
+## Nx `@nx/enforce-module-boundaries`
+
+Rules between Nx projects (the model's packages), through tags.
+- **Tags**: in each `project.json` (`"tags": ["layer:web", "scope:orders"]`) or in `package.json` (`"nx": { "tags": [...] }`).
+  Add new tags beside the team's tags; never rename or remove one.
+- **Rule**: a new `depConstraints` entry per model rule, in the ESLint config entry that already sets the rule:
+
+  ```js
+  '@nx/enforce-module-boundaries': ['error', {
+    allow: [],
+    depConstraints: [
+      // ...the team's constraints stay as they are
+      // archmyrules: rule-domain-no-web, docs/architecture.md#rule-domain-no-web
+      { sourceTag: 'layer:domain', notDependOnLibsWithTags: ['layer:web'] },
+    ],
+  }],
+  ```
+
+  `onlyDependOnLibsWithTags` lists what a tag may use, `notDependOnLibsWithTags` what it may not.
+  The rule also reports circular dependencies between projects (`ignoredCircularDependencies` exempts pairs).
+- **Message**: no custom message per constraint; the comment above it carries the id, and the agent-doc pointer line (SKILL.md step 11) leads the agent to the doc.
+  So never offer to delete an agent-doc line for an Nx rule.
+- **Baseline**: ESLint bulk suppressions with `--suppress-rule @nx/enforce-module-boundaries`.
+- **Loop**: the project's `eslint` entry; when codemyrules already lints with ESLint, nothing new.
+
+  ```json
+  { "name": "eslint", "format": "eslint", "command": ["node_modules/.bin/eslint", "--format", "json", "{files}"], "extensions": [".ts", ".tsx"], "tier": "full" }
+  ```
+
+- **Protect**: the ESLint config files, `eslint-suppressions.json`.
+  Tags in `project.json` and `package.json` are not guarded, since those files change for other reasons; say so in the report.
+
+Docs: https://nx.dev/features/enforce-module-boundaries, https://nx.dev/docs/kb/enforce-module-boundaries
+
+## eslint-plugin-boundaries
+
+Layers and modules inside one package, from ESLint.
+Version 6 and later use the `boundaries/dependencies` rule with `policies`; version 5 and older use `boundaries/element-types` with `rules` and `boundaries/entry-point`, which version 6 deprecates.
+Write the form of the installed major version (`node_modules/eslint-plugin-boundaries/package.json`).
+
+- **Where**: a new config object at the end of `eslint.config.*`, or the team's boundaries settings extended with new element types (never changing theirs).
+
+  ```js
+  import boundaries from 'eslint-plugin-boundaries';
+
+  export default [
+    // ...the team's config stays as it is
+    {
+      files: ['src/**/*.{ts,tsx}'],
+      plugins: { boundaries },
+      settings: {
+        'boundaries/elements': [
+          { type: 'web', pattern: 'src/web' },
+          { type: 'application', pattern: 'src/application' },
+          { type: 'feature', pattern: 'src/features/*', capture: ['name'] },
+        ],
+      },
+      rules: {
+        'boundaries/dependencies': ['error', {
+          default: 'allow',
+          policies: [
+            {
+              from: { element: { type: 'application' } },
+              disallow: { to: { element: { type: 'web' } } },
+              message: 'application must not import web, web calls application and never the other way (docs/architecture.md#rule-application-no-web). Move the shared code into application or domain.',
+            },
+            {
+              from: { element: { type: 'feature', captured: { name: '!{{ to.element.captured.name }}' } } },
+              disallow: { to: { element: { type: 'feature', fileInternalPath: '!index.ts' } } },
+              message: 'Import another feature only through its index.ts, features keep their internals private (docs/architecture.md#rule-features-public-api). Import from the feature folder instead.',
+            },
+          ],
+        }],
+      },
+    },
+  ];
+  ```
+
+  `default: 'allow'` keeps every dependency no policy names allowed, so only the model's rules fail.
+  Messages use `{{ }}` templates (`{{ from.element.types.[0] }}`, `{{ dependency.source }}`).
+  The plugin needs a resolver that knows the project's path aliases (`eslint-import-resolver-typescript` when the project has it).
+- **Baseline**: ESLint bulk suppressions with `--suppress-rule boundaries/dependencies`.
+- **Verify**: type-only imports count in the model; version 6 checks every dependency kind by default (`boundaries/dependency-nodes`).
+- **Loop**: the project's `eslint` entry (as under Nx); fast tier only through `eslint_d` when the project has it.
+- **Protect**: the ESLint config files, `eslint-suppressions.json`.
+
+Docs: https://www.jsboundaries.dev/docs/rules/dependencies/, https://www.jsboundaries.dev/docs/selectors/, https://www.jsboundaries.dev/docs/policies/, https://www.jsboundaries.dev/docs/releases/migration-guides/v5-to-v6/
+
+## `import/no-restricted-paths`
+
+From `eslint-plugin-import` or `eslint-plugin-import-x`, when one is installed; no new dependency.
+- **Where**: a new config object at the end of `eslint.config.*` with one zone per model rule.
+  When the team already sets the rule, ESLint keeps only the last setting of a rule for a file, so add the new zones to a copy of the team's zones in the new object, team zones first and unchanged, and say so in the report.
+
+  ```js
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      'import/no-restricted-paths': ['error', { zones: [
+        {
+          target: './src/application',
+          from: './src/web',
+          message: 'application must not import web, web calls application and never the other way (docs/architecture.md#rule-application-no-web). Move the shared code into application or domain.',
+        },
+        {
+          target: './src/features/!(billing)/**/*',
+          from: './src/features/billing/**/*',
+          except: ['./src/features/billing/index.ts'],
+          message: 'Import billing only through its index.ts, billing keeps its data private (docs/architecture.md#rule-billing-public-api). Import from src/features/billing instead.',
+        },
+      ] }],
+    },
+  }
+  ```
+
+  `target`, `from` and `except` take folders or globs; with a glob in `from`, `except` must be globs too.
+  Paths are matched after resolving the import, so the resolver must know the path aliases.
+- **Baseline**: ESLint bulk suppressions with `--suppress-rule import/no-restricted-paths` (`import-x/no-restricted-paths`).
+- **Loop**, **protect**: as for eslint-plugin-boundaries.
+- Cycles: not covered; use a direction rule per cycle (the minority direction forbidden) or dependency-cruiser.
+
+Docs: https://github.com/import-js/eslint-plugin-import/blob/main/docs/rules/no-restricted-paths.md
+
+## dependency-cruiser
+
+TS/JS rules outside ESLint, and the choice when ESLint is older than 9.24.
+- **Where**: new entries at the end of `forbidden` in the team's `.dependency-cruiser.*`, or a new `.dependency-cruiser.cjs` with only archmyrules' rules.
+  `path` and `pathNot` are regular expressions; `$1` in `to` refers to a group captured in `from`.
+
+  ```js
+  module.exports = {
+    forbidden: [
+      // ...the team's rules stay as they are
+      {
+        name: 'application-no-web',
+        comment: 'application must not import web, web calls application and never the other way (docs/architecture.md#rule-application-no-web). Move the shared code into application or domain.',
+        severity: 'error',
+        from: { path: '^src/application/' },
+        to: { path: '^src/web/' },
+      },
+      {
+        name: 'features-public-api',
+        comment: 'Import another feature only through its index.ts, features keep their internals private (docs/architecture.md#rule-features-public-api). Import from the feature folder instead.',
+        severity: 'error',
+        from: { path: '^src/features/([^/]+)/' },
+        to: { path: '^src/features/[^/]+/', pathNot: ['^src/features/$1/', '^src/features/[^/]+/index\\.ts$'] },
+      },
+      {
+        name: 'no-module-cycles',
+        comment: 'Modules must not depend on each other in a loop (docs/architecture.md#rule-no-module-cycles). Move the shared part into a module both can use.',
+        severity: 'error',
+        scope: 'folder',
+        from: { path: '^src/features/' },
+        to: { circular: true },
+      },
+    ],
+    options: {
+      doNotFollow: { path: 'node_modules' },
+      tsPreCompilationDeps: true,
+      tsConfig: { fileName: 'tsconfig.json' },
+    },
+  };
+  ```
+
+  `name` is the id and shows in every reporter; `comment` carries the rest of the message.
+  `scope: 'folder'` finds cycles between folders even without a cycle between files; it reports folder pairs, not import lines, so compare its hits with the cycle's module pairs, and narrow `path` when sub-folders inside one module add hits.
+  `tsPreCompilationDeps: true` makes type-only imports count, as they do in the model; in the team's config, ask before changing a shared option.
+- **Verify**: run without `--ignore-known` and count `summary.violations` by `rule.name`:
+
+  ```bash
+  node_modules/.bin/depcruise src --config .dependency-cruiser.cjs --output-type json
+  ```
+
+- **Baseline**: the known-violations file, which `--ignore-known` reads by default:
+
+  ```bash
+  node_modules/.bin/depcruise src --config .dependency-cruiser.cjs --output-type baseline --output-to .dependency-cruiser-known-violations.json
+  ```
+
+  When the team already has that file, it also holds their rules' violations: regenerate it, then diff, and keep only added entries for archmyrules' rule names; a new entry for a team rule is a new violation to report, never to baseline.
+  CI runs `depcruise src --config .dependency-cruiser.cjs --ignore-known`.
+- **Loop**:
+
+  ```json
+  { "name": "dependency-cruiser", "format": "dependency-cruiser", "command": ["node_modules/.bin/depcruise", "--config", ".dependency-cruiser.cjs", "--ignore-known", "--output-type", "json", "{files}"], "extensions": [".ts", ".tsx", ".js", ".jsx"], "tier": "full" }
+  ```
+
+  Time one run on one file; under about 1 second it goes in the fast tier.
+  A run on the edited files follows their imports, so a cycle closed elsewhere may show only in CI.
+- **Protect**: `.dependency-cruiser*` (the config and the known-violations file).
+
+Docs: https://github.com/sverweij/dependency-cruiser/blob/main/doc/rules-reference.md, https://github.com/sverweij/dependency-cruiser/blob/main/doc/cli.md
+
+## import-linter
+
+Python rules.
+Run it with the project's environment (`.venv/bin/lint-imports`, or the way CI runs it), never through `uvx` or a fresh install.
+- **Where**: new contracts beside the team's, in the file that already holds them (`.importlinter`, `setup.cfg` or `pyproject.toml`), or a new `.importlinter` with `root_package`.
+  The contract id is the model's rule id; its `name` starts with the id, because the name is what the output shows.
+  One `forbidden` contract per layer or boundary rule, with `allow_indirect_imports = True`, so it reports direct imports only and its hits match the model's edges.
+
+  ```ini
+  [importlinter]
+  root_package = myapp
+
+  [importlinter:contract:application-no-web]
+  name = application-no-web: application must not import web
+  type = forbidden
+  source_modules =
+      myapp.application
+  forbidden_modules =
+      myapp.web
+  allow_indirect_imports = True
+  broken_contract_guidance = Web calls application and never the other way (docs/architecture.md#rule-application-no-web). Move the shared code into application or domain.
+  ignore_imports =
+      myapp.application.report -> myapp.web.format
+
+  [importlinter:contract:billing-public-api]
+  name = billing-public-api: other modules import billing only through myapp.billing
+  type = forbidden
+  source_modules =
+      myapp.orders
+      myapp.shipping
+  forbidden_modules =
+      myapp.billing.*
+  allow_indirect_imports = True
+  broken_contract_guidance = Billing keeps its internals private (docs/architecture.md#rule-billing-public-api). Import what billing exports from myapp.billing.
+
+  [importlinter:contract:no-module-cycles]
+  name = no-module-cycles: the modules under myapp do not depend on each other in a loop
+  type = acyclic_siblings
+  ancestors =
+      myapp
+  ```
+
+  In `pyproject.toml` the same contract is a `[[tool.importlinter.contracts]]` table with `id`, `name`, `type` and lists.
+  `broken_contract_guidance` and `acyclic_siblings` exist only in recent versions: check the docs of the installed version.
+  Without the guidance option, the contract name carries the reason; without `acyclic_siblings`, a cycle becomes a `forbidden` contract for its minority direction.
+  When the installed version does not take a wildcard in `forbidden_modules`, list the module's submodules.
+  A `layers` contract fits a full, strict layer order the team wants as one rule; it also checks indirect imports, so its hits are chains, not edges.
+  New contracts that list every module go stale when a module is added; `drift` reports it as `uncovered`.
+- **Verify**: run before the `ignore_imports` lines exist, and count the `-> ... (l.N)` lines under each broken contract, one per line number.
+- **Baseline**: `ignore_imports`, one line per baselined import, `importer -> imported` in dotted names.
+  An `ignore_imports` line that matches no import is an error by default (`unmatched_ignore_imports_alerting`), so a fixed import forces its line out.
+- **Loop**:
+
+  ```json
+  { "name": "import-linter", "format": "import-linter", "command": [".venv/bin/lint-imports"], "extensions": [".py"], "tier": "full", "scope": "project" }
+  ```
+
+  Add `"cwd"` when the Python project lives in a sub-folder.
+  The cache goes to `.import_linter_cache`; make sure git ignores it.
+- **Protect**: `.importlinter`.
+  Contracts inside `pyproject.toml` or `setup.cfg` are guarded only as far as the guard covers lint settings in those files; say so in the report.
+
+Docs: https://import-linter.readthedocs.io/en/stable/contract_types/, https://import-linter.readthedocs.io/en/stable/contract_types/forbidden/, https://import-linter.readthedocs.io/en/stable/contract_types/layers/, https://import-linter.readthedocs.io/en/stable/contract_types/acyclic_siblings/, https://import-linter.readthedocs.io/en/stable/get_started/configure/, https://import-linter.readthedocs.io/en/stable/get_started/run/
+
+## ArchUnit
+
+Java and mixed JVM rules, in one test class `ArchitectureTest` under `src/test/java/...` (or `src/test/kotlin/...`).
+When the team already has ArchUnit tests, the new class sits beside them and theirs stay as they are.
+- **Dependency** (new only with the user's yes): `testImplementation("com.tngtech.archunit:archunit-junit5:<version>")`, or the Maven `test` scope; use the artifact for the project's JUnit major version (`archunit-junit6` for JUnit 6) and the version the user approves.
+- **Rule**: one `@ArchTest` field per model rule, named after the id, with `.as(...)` starting with the id and `.because(...)` carrying the reason, the link and the fix.
+
+  ```java
+  import static com.tngtech.archunit.base.DescribedPredicate.not;
+  import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage;
+  import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+  import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
+  import static com.tngtech.archunit.library.freeze.FreezingArchRule.freeze;
+
+  @AnalyzeClasses(packages = "com.acme", importOptions = ImportOption.DoNotIncludeTests.class)
+  class ArchitectureTest {
+      @ArchTest
+      static final ArchRule application_no_web = freeze(noClasses()
+          .that().resideInAPackage("com.acme.application..")
+          .should().dependOnClassesThat().resideInAPackage("com.acme.web..")
+          .as("application-no-web: application must not depend on web")
+          .because("web calls application and never the other way (docs/architecture.md#rule-application-no-web). Move the shared code into application or domain"));
+
+      @ArchTest
+      static final ArchRule billing_public_api = freeze(noClasses()
+          .that().resideOutsideOfPackage("com.acme.billing..")
+          .should().dependOnClassesThat(resideInAPackage("com.acme.billing..").and(not(resideInAPackage("com.acme.billing.api.."))))
+          .as("billing-public-api: other modules use billing only through com.acme.billing.api")
+          .because("billing keeps its internals private (docs/architecture.md#rule-billing-public-api). Use the types in com.acme.billing.api"));
+
+      @ArchTest
+      static final ArchRule no_module_cycles = freeze(slices().matching("com.acme.(*)..")
+          .should().beFreeOfCycles()
+          .as("no-module-cycles: the modules under com.acme do not depend on each other in a loop")
+          .because("a loop ties the modules together (docs/architecture.md#rule-no-module-cycles). Move the shared part into a module both can use"));
+  }
+  ```
+
+  `layeredArchitecture().consideringAllDependencies().layer("Web").definedBy("..web..")` with `.whereLayer(...).mayOnlyBeAccessedByLayers(...)` fits a full layer order the team wants as one rule.
+- **Verify**: run the rules without `freeze(...)` first.
+  ArchUnit reports every compiled dependency (calls, fields, signatures), not import lines, so count distinct pairs of source class and target class and compare them with the model's file pairs; explain each difference.
+- **Baseline**: `FreezingArchRule` and its violation store, set in `src/test/resources/archunit.properties`:
+
+  ```properties
+  freeze.store.default.path=src/test/resources/archunit_store
+  freeze.store.default.allowStoreCreation=true
+  ```
+
+  Run the tests once to write the store, then set `allowStoreCreation` back to `false` (the default), so CI fails when the store is missing, and commit the store.
+  New violations fail; fixed ones leave the store on the next run.
+- **Loop**: see [JVM tests in the loop](#jvm-tests-in-the-loop).
+- **Protect**: `**/ArchitectureTest.*`, `**/archunit.properties`, the store folder (`src/test/resources/archunit_store/**`).
+
+Docs: https://www.archunit.org/userguide/html/000_Index.html
+
+## Konsist
+
+Kotlin-only rules, in one test class `ArchitectureTest` under `src/test/kotlin/...`.
+Konsist reads the Kotlin source files, so it needs no compiled classes of the code under test.
+- **Dependency** (new only with the user's yes): `testImplementation("com.lemonappdev:konsist:<version>")`, the version the user approves.
+- **Rule**: one test per model rule, named after the id, with `additionalMessage` carrying the rule, the reason, the link and the fix.
+- **Baseline**: Konsist has no baseline store and no suppression.
+  The known violations are an explicit list in the test class, with a comment that names the rule and says the list only shrinks.
+  For layer rules the list holds files, which `assertArchitecture` then skips; for boundary rules it holds `file -> import` pairs, which keeps the rest of each file checked.
+
+  ```kotlin
+  class ArchitectureTest {
+      // Known violations of rule-application-no-web (docs/architecture.md#rule-application-no-web).
+      // These files break the rule today and are skipped until fixed. Remove a line once its file is fixed; never add one.
+      private val knownApplicationNoWeb = setOf(
+          "src/main/kotlin/com/acme/application/Report.kt",
+      )
+
+      @Test
+      fun `application-no-web`() {
+          Konsist.scopeFromProduction().files
+              .filterNot { file -> knownApplicationNoWeb.any { file.path.endsWith(it) } }
+              .assertArchitecture(
+                  additionalMessage = "application-no-web: application must not import web, web calls application and never the other way (docs/architecture.md#rule-application-no-web). Move the shared code into application or domain.",
+              ) {
+                  val application = Layer("application", "com.acme.application..")
+                  val web = Layer("web", "com.acme.web..")
+                  application.doesNotDependOn(web)
+                  web.include()
+              }
+      }
+
+      // Known violations of rule-billing-public-api: "file -> import" pairs, only ever removed.
+      private val knownBillingPublicApi = setOf(
+          "src/main/kotlin/com/acme/orders/Checkout.kt -> com.acme.billing.internal.Ledger",
+      )
+
+      @Test
+      fun `billing-public-api`() {
+          Konsist.scopeFromProduction().files
+              .filterNot { it.packagee?.name?.startsWith("com.acme.billing") == true }
+              .assertFalse(
+                  additionalMessage = "billing-public-api: other modules use billing only through com.acme.billing.api, billing keeps its internals private (docs/architecture.md#rule-billing-public-api). Use the types in com.acme.billing.api.",
+              ) { file ->
+                  file.imports.any { import ->
+                      import.name.startsWith("com.acme.billing.") &&
+                          !import.name.startsWith("com.acme.billing.api.") &&
+                          knownBillingPublicApi.none { known -> known.endsWith(" -> ${import.name}") && file.path.endsWith(known.substringBefore(" -> ")) }
+                  }
+              }
+      }
+  }
+  ```
+
+  Konsist has no cycle check: a cycle becomes a `doesNotDependOn` rule for its minority direction.
+- **Verify**: run the tests with empty known lists first; the failure lists each file, so count files for layer rules and imports for boundary rules, and compare with the model.
+- **Loop**: see [JVM tests in the loop](#jvm-tests-in-the-loop).
+- **Protect**: `**/ArchitectureTest.*` (it holds the rules and the known lists).
+
+Docs: https://docs.konsist.lemonappdev.com/writing-tests/architecture-assert
+
+## JVM tests in the loop
+
+ArchUnit and Konsist rules run as tests, so they reach the feedback loop as JUnit XML (format `junit`), with `scope: "project"`, because the test run takes no file list.
+Time one filtered run, after one warm-up run so the Gradle daemon and the build cache are ready:
+
+```bash
+time ./gradlew test --tests '*ArchitectureTest*'
+time mvn -q test -Dtest='*ArchitectureTest*' -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+- **Under 30 seconds**: the full tier, with `scope: "project"` and format `junit`.
+  The end-of-turn check shares one 60-second budget with every other linter, which is why the limit is 30 seconds.
+- **30 seconds or more**: CI only; no loop entry, and the report says so with the time measured.
+
+The `junit` format reads JUnit XML from the command's output, so the command runs the tests and then prints the report files:
+
+```json
+{ "name": "architecture-tests", "format": "junit", "command": ["sh", "-c", "./gradlew -q test --tests '*ArchitectureTest*'; cat build/test-results/test/TEST-*ArchitectureTest*.xml"], "extensions": [".kt", ".java"], "tier": "full", "scope": "project" }
+```
+
+- Maven writes the files to `target/surefire-reports/TEST-*ArchitectureTest*.xml`.
+- In a multi-project build, set `"cwd"` to the subproject, or point the path at its `build/` folder.
+- On Windows, run the same through `pwsh -NoProfile -Command` instead of `sh -c`.
+
+Protect, in addition to each tool's files: nothing in the build files; say in the report that a test dependency or test filter in `build.gradle(.kts)` or `pom.xml` is not guarded.

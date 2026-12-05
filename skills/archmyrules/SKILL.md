@@ -1,7 +1,254 @@
 ---
 name: archmyrules
-description: Infer a project's architecture from its imports, propose layer and boundary rules, and document them.
+description: Infer a project's architecture from its imports (layers, module boundaries with public APIs, cycles between modules), confirm it with the user in docs/architecture.md, and enforce it in the project's own tools with baselines for old violations, through Nx enforce-module-boundaries, eslint-plugin-boundaries, import/no-restricted-paths, dependency-cruiser, import-linter, ArchUnit or Konsist. A codemyrules sub-skill that also runs alone. Use when the user asks for architecture rules or architecture tests, wants to enforce their layers or module boundaries, wants to stop cycles between modules, or asks to document or check their architecture. Not for single code patterns; use eslint-pattern-rules or backend-pattern-rules for those.
 version: "0.1.0"
+metadata:
+  author: clirimajeti <clirimajeti@gmail.com>
+  tags: [architecture, layers, module-boundaries, cycles, lint, architecture-tests]
 ---
 
-Stub. The workflow is written in a later task.
+# archmyrules
+
+Coding agents break a project's architecture in ways tests do not catch: a controller calls the repository directly, a feature imports another feature's internals, two modules start to depend on each other.
+This skill reads the import graph, proposes the layers, module boundaries and cycle rules the code already follows, lets the user confirm them in one file, `docs/architecture.md`, and writes them as rules in the tools the project already runs.
+Old violations go into each tool's own baseline, so CI stays green and only new violations fail.
+Every rule runs without archmyrules installed.
+
+The scripts count, the agent judges, and the user decides.
+Nothing is written to the project without the user's yes, except the draft `docs/architecture.md` (step 5).
+Automatic mode is that yes for the confirmed rules, never for doc edits or new dependencies.
+
+The CLI (Node 22 or later, no npm dependencies, every path repo-relative with `/`):
+
+```bash
+node <skill-dir>/scripts/archmyrules.mjs scan  <dir>   # { stacks, edges, unresolved, warnings? }
+node <skill-dir>/scripts/archmyrules.mjs count <dir>   # { sections, cycles, warnings? }
+node <skill-dir>/scripts/archmyrules.mjs draft <dir> [--model <file>] [--force]
+node <skill-dir>/scripts/archmyrules.mjs drift <dir>   # { uncovered, deadPaths, fixed, newCycles, newPackageCycles, missingSections }
+```
+
+Write their output, and any model file, to a temporary folder outside the project.
+
+**Never download anything to read the graph.**
+No `npx`, `uvx`, `pip install`, `npm install` or any other download for inference: the scripts read TS/JS and JVM imports in Node, and Python imports with the project's own Python (`.venv` first) and the stdlib `ast` module.
+Running the project's own installed linters, tests and build tools is fine.
+A new dev or test dependency is added only after the user's yes, with the exact change shown first, at most one per stack, pinned in the lock file, and never in a run with nobody to answer.
+
+**Existing architecture rules belong to the team.**
+ArchUnit or Konsist tests, import-linter contracts, dependency-cruiser rules, `eslint-plugin-boundaries`, `import/no-restricted-paths` and Nx tags the team wrote are confirmed decisions, recorded in the model with `source: 'existing'`.
+Never edit or remove them; new rules go beside them.
+An existing rule that looks wrong (the code mostly does what it forbids, or nothing runs it) is only reported.
+
+**Driven by codemyrules**, run steps 1 to 6 and stop before step 7: codemyrules selects once for every sub-skill and hands the picks back for steps 8 to 13.
+It also hands over the mode, the agent docs and the decision records it already found; reuse them instead of detecting them again.
+Run alone, run every step.
+
+**Nobody to answer** (headless, CI, "I'm not around, go with your recommendations"): keep `status: draft`, build only `status: 'rule'` proposals that need no new dependency, and list everything else in the report: the 80-95% questions, guessed modules, cycles, doc conflicts, new dependencies and agent-doc edits.
+A stack whose tool would be a new dependency gets no rules in that run.
+
+## 1. Detect
+
+Look these up rather than asking.
+The project is the current working directory, unless the user names another folder.
+
+- **Stacks and source roots**: TS/JS (`package.json`, `tsconfig.json`), Python (`pyproject.toml`, `setup.py`, `requirements.txt`), Java and Kotlin (`build.gradle(.kts)`, `pom.xml`).
+  Go, C#, PHP, Rust and Ruby are not supported yet: say so and build nothing for them.
+- **Workspace**: npm, pnpm or yarn workspaces, Nx (`nx.json`, `project.json` tags), Gradle `settings.gradle(.kts)` includes, Maven `<modules>`.
+- **Architecture tools and the rules the team wrote**, per stack, as [`references/tools.md`](references/tools.md) "Detect" lists them.
+  Note each rule with its file, what it allows or forbids, its baseline, and whether CI runs it.
+- **The tools the project runs**: the ESLint version (`node_modules/.bin/eslint --version`), the Python environment that holds the dev tools, the Gradle or Maven wrapper.
+- **Decision records and docs**: `docs/adr/`, `docs/decisions/`, `notes/decisions/`, `ADR-*.md`, `docs/`, the README.
+- **Agent docs**: every `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/*.md`, `.cursor/rules/`.
+- **A previous run**: `docs/architecture.md`.
+  With `status: confirmed` in its model block, go to [Re-runs and drift](#re-runs-and-drift) instead of steps 2 to 6.
+  With `status: draft`, its model block is the starting point for step 4: keep every edit the user made to it.
+
+Done when every source root has its stack, its tool (or "none") and its existing rules, one line each.
+
+## 2. Count
+
+Run `count <dir>` once for the whole repo.
+It scans the imports, finds the packages, the modules with their public API and the layers, and counts every direction per import edge.
+It returns one section per package with `modules`, `guessed`, `layers`, `proposals`, module `cycles`, `noPublicApi`, `packageDirections` and `unresolved`, plus package-level `cycles` and `warnings`.
+Each proposal carries `status: 'rule' | 'ask' | 'none'` from the 95% and 80% thresholds, oriented along the majority direction.
+
+Read it as [`references/inference.md`](references/inference.md) describes: what each field means, which proposal becomes a rule and which a question, and what `guessed`, `noPublicApi`, `unresolved` and `warnings` change.
+A proposal's `evidence` holds at most 20 edges; for the full list behind a proposal or a cycle, run `scan <dir>` and filter its `edges`.
+
+Done when you can state, per section, its modules, its layers and each proposal with its share and status.
+
+## 3. Read the docs
+
+Read the decision records, docs and agent docs from step 1 for statements about layers, modules, public APIs and allowed dependencies: "the domain never imports infrastructure", "features talk to each other only through their index", "orders may use billing".
+Keep each statement's file and line.
+Compare each with the counts, as [`references/inference.md`](references/inference.md) "Docs against code" describes: a statement the code follows backs a rule (`source: 'doc'`), one the code breaks is a conflict.
+Mark each agent-doc line a rule would cover, for step 11.
+
+Done when every architecture statement backs a rule, is a conflict, or is noted as not checkable.
+
+## 4. Build the model
+
+Turn the count into the model, section by section:
+
+```json
+{ "archmyrules": 1, "status": "draft",
+  "sections": [{ "root": "", "stack": "ts",
+    "packages": [{ "name": "web", "path": "" }],
+    "layers": [{ "name": "web", "paths": ["src/web"], "mayDependOn": ["application"] }],
+    "modules": [{ "name": "billing", "path": "src/features/billing", "publicApi": ["src/features/billing/index.ts"] }],
+    "rules": [{ "id": "application-no-web", "kind": "layer", "text": "application must not import web",
+      "reason": "web calls application, never the other way: 341 of 343 imports (99%)", "tool": "eslint-plugin-boundaries",
+      "source": "inferred", "violations": [{ "from": "src/application/report.ts", "to": "src/web/format.ts", "line": 4 }] }],
+    "conflicts": [{ "doc": "docs/adr/0007-layers.md:12", "says": "domain may import infrastructure", "code": "0 of 212 imports go from domain to infrastructure" }] }] }
+```
+
+- Paths are plain repo-relative directories (`src/web`), never globs; the doc shows them as `src/web/**`.
+  A module spread over several roots (a Java and a Kotlin tree) keeps all of them in `paths[]`.
+- `layers`: the count's layers, with `mayDependOn` from the layer proposals you keep.
+- `rules`: one per kept proposal, plus each existing rule from step 1 with `source: 'existing'` and its own tool, plus each doc statement that becomes a rule.
+  Proposals with `status: 'rule'` go in; `ask` proposals, boundaries of guessed modules and cycles are questions in step 6 and go in once the user says yes.
+- `id`: kebab-case, stable, unique in the file (`application-no-web`, `billing-public-api`, `no-module-cycles`); prefix the section when two sections would clash.
+  Rule messages link to it as `docs/architecture.md#rule-<id>`.
+- `text` says the rule; `reason` says why (the doc statement, or the share it was inferred from).
+- `tool`: from [`references/tools.md`](references/tools.md) "Which tool", the tool the project already runs first.
+- `violations`: every import edge that breaks the rule today, `{ from, to, line }`, the full list and not only the 20 in `evidence`.
+  A cycle rule lists the cycle's import edges.
+- `conflicts`: one entry per doc statement the code breaks, until the user decides it.
+
+Done when every section has its layers, modules, rules with full violation lists, and conflicts.
+
+## 5. Draft the doc
+
+Write the model to a temporary file and render it:
+
+```bash
+node <skill-dir>/scripts/archmyrules.mjs draft <dir> --model <tmp>/model.json
+```
+
+`docs/architecture.md` gets, per section, a Layers and a Modules Mermaid diagram and tables of layers, modules, rules and open conflicts, all rendered from the JSON block between `<!-- archmyrules:model -->` and `<!-- /archmyrules:model -->`.
+The block is the source of truth; the tables and diagrams are views.
+To change anything, change the block (in the doc or in your model file) and run `draft` again; without `--model` it re-renders from the doc's own block.
+
+A hash line guards the views.
+When someone edited text outside the block, `draft` exits with code 3 and writes nothing.
+Then show the user what changed outside the block and ask: carry those edits into the block and re-render, or replace them.
+Pass `--force` only after that answer; with nobody to answer, never pass it, and say so in the report.
+
+`status` (`draft` or `confirmed`) changes only in the block; the frontmatter follows it on the next render, and an edit to the frontmatter alone changes nothing.
+
+Done when `docs/architecture.md` renders without errors.
+
+## 6. Stop for confirmation
+
+Show the user a short summary in chat: per section the layers, modules and rules with their violation counts, and the path to `docs/architecture.md`.
+Then ask in one `AskUserQuestion` call, up to 4 questions per round, recommended answer first and labelled "(Recommended)":
+- each **doc conflict**, single-select: "Enforce the doc" (today's code goes into the baseline) or "Update the doc to match the code" (the doc line changes in step 11, with its own yes).
+- **guessed modules**: "I took each folder under `src/` as a module: a, b, c. Is that right?", with the other likely root as an option.
+- the **`ask` proposals** (80-95%), multi-select: "Mostly followed, which should I enforce?", each with its share and violation count.
+- **cycles**: their count and edges first, then "Enforce no cycles (the N edges go into the baseline)" or "Not now".
+- each module in `noPublicApi`: "billing has no `index.ts`: name its public API, or leave billing without a boundary rule?"
+
+The user answers in chat or edits the block in the doc.
+Apply the answers to the block, set `status` to `confirmed` only when the user confirms, and re-render with `draft <dir>`.
+Without `AskUserQuestion`, ask the same questions as a numbered list in chat.
+
+With nobody to answer, ask nothing: leave the doc at `status: draft` and put every open question in the report.
+Driven by codemyrules, stop here and hand back the model and its rules as candidates.
+
+Done when the doc is confirmed, or is a draft with every open question listed.
+
+## 7. Select
+
+Ask the mode once, unless the user or codemyrules already gave it (header `Mode`):
+- **Automatic (Recommended)**: build every confirmed rule; ask only about new dependencies and doc edits.
+- **Manual**: one multi-select `AskUserQuestion` with every confirmed rule, its tool and its violation count, up to 4 options per question and 4 questions per call.
+
+A rule whose tool is a new dependency is built only after the user approves that dependency, with the exact change shown: the manifest line and the install command of the project's package manager, pinned.
+With nobody to answer, take automatic, build only rules from `status: 'rule'` proposals whose tool needs no new dependency, and list the rest in the report.
+
+Done when every rule is picked, not picked, or waiting for a dependency answer.
+
+## 8. Build
+
+Write each picked rule in its tool, as [`references/tools.md`](references/tools.md) shows: where the rule goes, its message, and its test where the tool allows one.
+Every message the tool lets you set says the rule, the reason with its link, and the fix:
+
+> `orders` must not import `billing` internals, billing keeps its data private (docs/architecture.md#rule-billing-public-api). Import from `billing` (its `index.ts`) instead.
+
+Where a tool allows no custom message, the rule's name carries the id, so the agent can look it up in the doc.
+New rules go beside the team's rules, in a new config entry, contract or test class; never change a team-written rule.
+JVM rules go into one test class, `ArchitectureTest`, in the project's test language.
+
+Done when every picked rule is written and its tool runs.
+
+## 9. Verify
+
+Run each rule with the project's own installed tool, without the baseline, over the real code.
+The hit count must equal the rule's violation count in the model.
+[`references/tools.md`](references/tools.md) says per tool how to run without the baseline and how to count hits (some tools report each dependency, not each import line).
+Never ignore a difference: find the edge, then fix the rule (a wrong path or glob, type-only or dynamic imports the tool does not see, an alias it does not resolve) or fix the model and re-render.
+
+Done when every rule's hits equal its violations, or the difference is explained in the report.
+
+## 10. Baseline
+
+Put each rule's existing violations into the tool's native baseline, as [`references/tools.md`](references/tools.md) shows: ESLint bulk suppressions, dependency-cruiser known violations, import-linter `ignore_imports`, ArchUnit `FreezingArchRule`, a Konsist known-violation list.
+Then run the tool again with the baseline: it must report nothing.
+A rule with no violations gets no baseline.
+A baselined import the code drops later shows up in `drift` as `fixed`, to be removed.
+
+Done when every tool passes on today's code with its baseline.
+
+## 11. Agent docs
+
+Ask in one `AskUserQuestion` call after the builds, in both modes, because it changes docs:
+- **The pointer line** "Architecture: see docs/architecture.md; enforced by <tool>." in the root `CLAUDE.md` or `AGENTS.md`, whichever the project has (recommended).
+- For each agent-doc line from step 3 that a built and verified rule now covers, quoted with its file and line: **delete it** (recommended when the rule's message carries what the line said), **shorten it** to a pointer, or **keep it**.
+  A rule whose tool has no custom message never gets the delete option.
+- For each conflict the user resolved as "update the doc to match the code": the exact new wording of the doc line.
+
+Edit only as answered, and never touch a line no verified rule covers.
+With nobody to answer, change no agent doc and list the lines in the report.
+
+Done when every line is answered or listed.
+
+## 12. Hand over to codemyrules
+
+For each tool, prepare the `loop.json` linter entry and the `protect` paths from [`references/tools.md`](references/tools.md): format `eslint`, `dependency-cruiser`, `import-linter` or `junit`; tier `fast` or `full`; and `scope: "project"` for import-linter and JVM tests, whose command has no `{files}`.
+JVM tests: time one filtered run as the reference describes; under 30 seconds they go in the full tier, otherwise they stay CI only and the report says so.
+`protect` always gets `docs/architecture.md`, every file that holds a rule or test, and every baseline file.
+
+Driven by codemyrules, hand these over for its feedback-loop step.
+Run alone, put them in the report and recommend the codemyrules feedback loop, so agents meet the rules while they code, not only in CI.
+
+Done when every built rule has its loop entry or a reason it has none.
+
+## 13. Report
+
+Keep it short, one part per source root:
+- each rule: id, tool, file, violations in the baseline, and the verify result
+- the baselines with their entry counts, and how they shrink (fix the import, then prune the entry)
+- dependencies added, with the exact change, and those proposed but not added
+- `docs/architecture.md`: its status, and the doc and agent-doc lines changed, shortened or kept
+- the loop entries and protect paths, or why a tool has none (a JVM run over 30 seconds)
+- existing rules that look wrong, reported only
+- not built: open questions, `ask` proposals, guessed modules, cycles, doc conflicts, rules waiting for a dependency, unsupported stacks
+- the count's warnings and unresolved imports, when they could change a proposal
+
+With nobody to answer, end with the open questions as a numbered list, each with your recommended answer and its reason, so the next run with a person present can confirm the draft.
+
+## Re-runs and drift
+
+On a repo whose `docs/architecture.md` has `status: confirmed`, do not draft a new architecture.
+Run `drift <dir>` first.
+It compares the confirmed model with the code:
+- `uncovered`: modules no model module covers, such as a new feature folder.
+- `deadPaths`: layer or module paths that match no file any more.
+- `fixed`: baselined violations whose import is gone.
+- `newCycles` and `newPackageCycles`: cycles no cycle rule lists.
+- `missingSections`: sections whose package is gone.
+
+Read the docs again (step 3) for new statements that contradict the model.
+Turn each item into a proposal: add the module with its rules, fix or drop the dead path, remove the fixed entries from the model and from the tool's baseline, add the cycle to a rule or fix it, resolve the new conflict.
+Ask them in one `AskUserQuestion` round, apply the accepted ones to the block, re-render with `draft <dir>`, and continue at step 8 for every rule that changed.
+With nobody to answer, apply nothing and list the proposals in the report.
