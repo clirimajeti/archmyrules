@@ -40,7 +40,34 @@ function scanRepo(root) {
   return { stacks, edges, unresolved, ...(warnings.length ? { warnings } : {}) };
 }
 
-const [cmd, dir, ...rest] = process.argv.slice(2);
+const USAGE = 'usage: archmyrules.mjs scan <dir> | count <dir> [--full] | draft <dir> [--model <file>] [--doc <file>] [--force] | drift <dir> [--doc <file>]';
+
+// Flags may stand before or after <dir>: `count --full <dir>` and `count <dir> --full` are the same.
+// rest keeps the flags (with their values) in order; anything else is a positional argument.
+const VALUE_FLAGS = new Set(['--doc', '--model']);
+const BOOLEAN_FLAGS = new Set(['--full', '--force']);
+function parseArgs(args) {
+  const positional = [];
+  const flags = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (VALUE_FLAGS.has(a)) {
+      if (i + 1 >= args.length) return null;
+      flags.push(a, args[++i]);
+    } else if (BOOLEAN_FLAGS.has(a)) flags.push(a);
+    else if (a.startsWith('--')) return null;
+    else positional.push(a);
+  }
+  return { positional, flags };
+}
+
+const parsed = parseArgs(process.argv.slice(2));
+if (!parsed) {
+  console.error(USAGE);
+  process.exit(2);
+}
+const [cmd, dir] = parsed.positional;
+const rest = parsed.flags;
 
 // --doc <file>: where the model doc lives, relative to <dir>; docs/architecture.md by default.
 // Used when the team already has a docs/architecture.md of its own. Exits 2 for a path outside <dir>.
@@ -134,6 +161,6 @@ if (cmd === 'scan' || cmd === 'count') {
     process.exit(2);
   }
 } else {
-  console.error('usage: archmyrules.mjs scan <dir> | count <dir> [--full] | draft <dir> [--model <file>] [--doc <file>] [--force] | drift <dir> [--doc <file>]');
+  console.error(USAGE);
   process.exit(2);
 }

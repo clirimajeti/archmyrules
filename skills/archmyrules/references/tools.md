@@ -76,7 +76,8 @@ CI enforces the rules on new code; the ESLint suggestions layer is not used for 
   `--suppress-all` suppresses every error of every rule; use it only when the architecture rules are the project's only open errors.
 - The suppressions go to `eslint-suppressions.json` in the project root, counted per file and rule.
   A file that gets a new violation goes over its count, and ESLint reports it.
-- When the code drops a suppressed violation, run `eslint . --prune-suppressions` to shrink the file; until then ESLint reports the unused suppressions.
+- When the code drops a suppressed violation, ESLint (9.24 or later) reports the unused suppression and exits with code 2, so CI fails until someone runs `node_modules/.bin/eslint . --prune-suppressions`.
+  After you fix a baselined violation, run that command yourself in the same change, so the file shrinks and CI stays green.
 - Verify before the file exists (SKILL.md step 9); to count again later, move it aside for one run.
 - Count hits from `--format json`: the messages of the rule's ESLint rule id whose text holds `#rule-<id>`, because several model rules share one ESLint rule.
 
@@ -341,6 +342,7 @@ Run it with the project's environment (`.venv/bin/lint-imports`, or the way CI r
   ```
 
   Add `"cwd"` when the Python project lives in a sub-folder.
+  On Windows, the loop runs its commands without a shell, so name the executable directly: `[".venv/Scripts/lint-imports.exe"]`.
   The cache goes to `.import_linter_cache`; make sure git ignores it.
 - **Protect**: `.importlinter`.
   Contracts inside `pyproject.toml` or `setup.cfg` are guarded only as far as the guard covers lint settings in those files; say so in the report.
@@ -396,7 +398,9 @@ When the team already has ArchUnit tests, the new class sits beside them and the
   ```
 
   Run the tests once to write the store, then set `allowStoreCreation` back to `false` (the default), so CI fails when the store is missing, and commit the store.
-  New violations fail; fixed ones leave the store on the next run.
+  Then add `freeze.store.default.allowStoreUpdate=false` (the default is `true`), so no test run in CI or in the loop rewrites the store silently.
+  The property file is read by every test run; a `-Darchunit.freeze.store.default.allowStoreUpdate=false` on the Gradle command line would not reach the test JVM.
+  New violations fail; fixed ones stay in the store until a run the user asked for sets `allowStoreUpdate=true` for that one run (with Maven, `-Darchunit.freeze.store.default.allowStoreUpdate=true`) and the shrunk store is committed.
 - **Loop**: see [JVM tests in the loop](#jvm-tests-in-the-loop).
 - **Protect**: `**/ArchitectureTest.*`, `**/archunit.properties`, the store folder (`src/test/resources/archunit_store/**`).
 
@@ -546,7 +550,10 @@ The entry's `"report"` names the JUnit XML files as a glob relative to the entry
 ```
 
 - Maven: `"command": ["mvn", "-q", "test", "-Dtest=*ArchitectureTest*", "-Dsurefire.failIfNoSpecifiedTests=false"]`, `"report": "target/surefire-reports/TEST-*.xml"`.
-- In a multi-project build, set `"cwd"` to the subproject that holds `ArchitectureTest`, so the glob points at its `build/` or `target/` folder.
-- On Windows, the command is `gradlew.bat` or `mvn.cmd`.
+- In a Gradle multi-project build, keep the entry's `cwd` at the root, where `gradlew` is, and name the subproject that holds `ArchitectureTest` in the task: `"command": ["./gradlew", "-q", ":orders:test", "--tests", "*ArchitectureTest*"]`, `"report": "orders/build/test-results/test/TEST-*.xml"`.
+  Never point `cwd` at the subproject with `../gradlew` as the command.
+- In a Maven multi-module build, keep the entry's `cwd` at the root too and select the module: `"command": ["mvn", "-q", "test", "-pl", "orders", "-am", "-Dtest=*ArchitectureTest*", "-Dsurefire.failIfNoSpecifiedTests=false"]`, `"report": "orders/target/surefire-reports/TEST-*.xml"`.
+- On Windows, the loop runs its commands without a shell, and a `.bat` or `.cmd` file (`gradlew.bat`, `mvn.cmd`) does not run without one.
+  There, the JVM tier runs in CI only: write no loop entry for it, and say so in the report.
 
 Protect, in addition to each tool's files: nothing in the build files; say in the report that a test dependency or test filter in `build.gradle(.kts)` or `pom.xml` is not guarded.

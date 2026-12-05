@@ -173,7 +173,7 @@ Ask the mode once, unless the user or codemyrules already gave it (header `Mode`
 - **Manual**: one multi-select `AskUserQuestion` with every confirmed rule (the `<from>-no-skip-<to>` rules of a `rule` skip proposal among them), its tool and its violation count, up to 4 options per question and 4 questions per call.
 
 A rule whose tool is a new dependency is built only after the user approves that dependency, with the exact change shown: the manifest line and the install command of the project's package manager, pinned.
-With nobody to answer, take automatic, build only rules from `status: 'rule'` proposals whose tool needs no new dependency, never a boundary rule on guessed modules, and list the rest in the report.
+With nobody to answer, use manual and build nothing that needs a pick, with one exception: build only the `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules, keep the model doc at `status: draft`, and list the rest in the report.
 
 Done when every rule is picked, not picked, or waiting for a dependency answer.
 
@@ -249,6 +249,7 @@ With nobody to answer, end with the open questions as a numbered list, each with
 ## Re-runs and drift
 
 On a repo whose `docs/architecture.md` has `status: confirmed`, do not draft a new architecture.
+When the codemyrules feedback loop is installed (`.claude/codemyrules/loop.json`), a re-run changes protected files: `draft` re-renders the model doc, the baselines are rewritten, and an ArchUnit store update rewrites the store; ask the user before such a re-run, and expect the guard to ask for each protected file.
 Run `drift <dir>` first.
 It compares the confirmed model with the code:
 - `uncovered`: modules no model module covers, such as a new feature folder.
