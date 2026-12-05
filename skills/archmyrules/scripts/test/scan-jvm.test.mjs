@@ -37,8 +37,26 @@ test('CLI scan prints stacks, edges, unresolved; exit 2 on missing dir', async (
   assert.equal(ok.status, 0);
   const out = JSON.parse(ok.stdout);
   assert.deepEqual(out.stacks, ['jvm']);
-  assert.equal(out.unresolved, 0);
+  assert.equal(out.unresolved, 1);
   const bad = spawnSync(process.execPath, [cli, 'scan', root + 'nope'], { encoding: 'utf8' });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /not found/);
+});
+
+test('trailing comments do not drop imports', () => {
+  const e = from('src/main/kotlin/x/Misc.kt');
+  assert.equal(e.find((x) => x.line === 6).to, 'src/main/kotlin/y/Billing.kt');
+  assert.equal(e.find((x) => x.line === 7).to, 'src/main/kotlin/y/Other.kt');
+});
+
+test('Kotlin top-level function import and annotated class resolve', () => {
+  const e = from('src/main/kotlin/x/Misc.kt');
+  assert.equal(e.find((x) => x.line === 3).to, 'src/main/kotlin/u/Util.kt');
+  assert.equal(e.find((x) => x.line === 4).to, 'src/main/kotlin/u/Util.kt');
+});
+
+test('unresolvable import in a repo package is unresolved, not external', () => {
+  const e = from('src/main/kotlin/x/Misc.kt').find((x) => x.line === 5);
+  assert.equal(e.to, null);
+  assert.equal(e.external, false);
 });
