@@ -77,9 +77,17 @@ if (cmd === 'scan' || cmd === 'count') {
       model = readModel(readFileSync(docPath, 'utf8'));
       if (!model) throw new Error('archmyrules: docs/architecture.md has no model block');
     }
+    if (!rest.includes('--force') && existsSync(docPath)) {
+      const existing = readFileSync(docPath, 'utf8');
+      const prior = readModel(existing);
+      if (!prior || existing !== renderDoc(prior)) {
+        console.error('archmyrules: docs/architecture.md has edits outside the model block; rerun with --force to replace them');
+        process.exit(3);
+      }
+    }
     mkdirSync(join(resolve(dir), 'docs'), { recursive: true });
     writeFileSync(docPath, renderDoc(model));
-    console.log(JSON.stringify({ written: 'docs/architecture.md' }));
+    console.log(`wrote docs/architecture.md (status: ${model.status})`);
   } catch (e) {
     console.error(e.message);
     process.exit(2);

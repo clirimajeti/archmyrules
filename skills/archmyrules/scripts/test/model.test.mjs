@@ -60,13 +60,26 @@ test('31 modules fold into subgraphs, 30 render 30 nodes', () => {
   assert.ok((m31.match(/subgraph/g) ?? []).length >= 4);
 });
 
-test('mermaid ids are safe and layer edges follow mayDependOn', () => {
-  const m = model([{ name: 'x-y.z', path: 'src/api/x', publicApi: [] }, { name: 'svc', path: 'src/service/s', publicApi: [] }]);
+test('two diagrams: Layers has one edge per mayDependOn entry, Modules has no edges', () => {
+  const md = renderDoc(model([{ name: 'x-y.z', path: 'src/api/x', publicApi: [] }]));
+  const blocks = [...md.matchAll(/```mermaid\n([\s\S]*?)```/g)].map((m) => m[1]);
+  assert.equal(blocks.length, 2);
+  const [layers, modules] = blocks;
+  assert.equal((layers.match(/-->/g) ?? []).length, 1);
+  assert.match(layers, /l0 --> l1/);
+  assert.ok(!modules.includes('-->'));
+  assert.match(modules, /m0\["x-y\.z"\]/);
+  assert.match(md, /An arrow means: may depend on\./);
+});
+
+test('marker text inside the model survives the round trip and never shows raw in a table', () => {
+  const m = model();
+  m.sections[0].rules[0].reason = 'see <!-- /archmyrules:model --> and <!-- archmyrules:model --> & more';
   const md = renderDoc(m);
-  assert.match(md, /flowchart LR/);
-  assert.match(md, /m0\["x-y\.z"\]/);
-  assert.match(md, /m0 --> m1/);
-  assert.ok(!/m1 --> m0/.test(md));
+  assert.deepEqual(readModel(md), m);
+  assert.equal(md.split('<!-- archmyrules:model -->').length, 2);
+  assert.equal(md.split('<!-- /archmyrules:model -->').length, 2);
+  assert.ok(!md.split('\n').some((l) => l.startsWith('| ') && l.includes('<!--')));
 });
 
 test('bad JSON gives the error; no block gives null', () => {
@@ -82,16 +95,32 @@ test('draft CLI: --model writes the doc, no --model re-renders from the block, e
   assert.match(none.stderr, /^archmyrules: /);
   const f = join(dir, 'm.json');
   writeFileSync(f, JSON.stringify(model()));
-  execFileSync('node', [CLI, 'draft', dir, '--model', f]);
+  const out = execFileSync('node', [CLI, 'draft', dir, '--model', f], { encoding: 'utf8' });
+  assert.match(out, /^wrote docs\/architecture\.md \(status: draft\)\n/);
   const doc = join(dir, 'docs', 'architecture.md');
-  assert.ok(existsSync(doc));
   const first = readFileSync(doc, 'utf8');
-  const edited = first.replace('status": "draft"', 'status": "confirmed"');
-  writeFileSync(doc, edited);
+  writeFileSync(doc, first.replace('status": "draft"', 'status": "confirmed"').replace('status: draft', 'status: confirmed'));
   execFileSync('node', [CLI, 'draft', dir]);
   assert.match(readFileSync(doc, 'utf8'), /^---\nstatus: confirmed\n---\n/);
   writeFileSync(f, '{bad');
   const bad = spawnSync('node', [CLI, 'draft', dir, '--model', f], { encoding: 'utf8' });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /not valid JSON/);
+});
+
+test('draft CLI: edits outside the block refuse with exit 3 unless --force', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'am-draft-'));
+  const f = join(dir, 'm.json');
+  writeFileSync(f, JSON.stringify(model()));
+  execFileSync('node', [CLI, 'draft', dir, '--model', f]);
+  const doc = join(dir, 'docs', 'architecture.md');
+  const edited = readFileSync(doc, 'utf8') + '\nMy own notes.\n';
+  writeFileSync(doc, edited);
+  const r = spawnSync('node', [CLI, 'draft', dir, '--model', f], { encoding: 'utf8' });
+  assert.equal(r.status, 3);
+  assert.match(r.stderr, /edits outside the model block; rerun with --force/);
+  assert.equal(readFileSync(doc, 'utf8'), edited);
+  execFileSync('node', [CLI, 'draft', dir, '--model', f, '--force']);
+  assert.ok(!readFileSync(doc, 'utf8').includes('My own notes.'));
+  execFileSync('node', [CLI, 'draft', dir, '--model', f]);
 });

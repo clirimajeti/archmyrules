@@ -17,20 +17,13 @@ export function readModel(markdown) {
   }
 }
 
-const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const cell = (s) => esc(s ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 const glob = (p) => (p.includes('*') ? p : `${p.replace(/\/+$/, '')}/**`);
 const list = (xs) => (xs?.length ? xs.map((x) => `\`${cell(x)}\``).join(', ') : '');
 const table = (head, rows) => [`| ${head.join(' | ')} |`, `| ${head.map(() => '---').join(' | ')} |`, ...rows.map((r) => `| ${r.join(' | ')} |`)];
 const modPaths = (m) => (m.paths?.length ? m.paths : [m.path]);
 const label = (s) => String(s).replace(/"/g, "'");
-
-function layerOf(mod, layers) {
-  const paths = modPaths(mod);
-  return layers.find((l) => l.paths.some((lp) => {
-    const d = lp.replace(/\/?\*\*$/, '').replace(/\/+$/, '');
-    return paths.some((p) => p === d || p.startsWith(`${d}/`));
-  }));
-}
 
 function groupOf(mod, root) {
   let p = modPaths(mod)[0];
@@ -39,38 +32,39 @@ function groupOf(mod, root) {
   return segs.length > 1 ? segs[0] : '(top)';
 }
 
-function diagram(s) {
-  const ids = new Map(s.modules.map((m, i) => [m, `m${i}`]));
-  const node = (m, ind) => `${ind}${ids.get(m)}["${label(m.name)}"]`;
+function layerDiagram(s) {
+  const layers = s.layers ?? [];
+  const ids = new Map(layers.map((l, i) => [l.name, `l${i}`]));
+  const out = ['```mermaid', 'flowchart LR', ...layers.map((l) => `  ${ids.get(l.name)}["${label(l.name)}"]`)];
+  for (const l of layers) for (const d of l.mayDependOn ?? []) if (ids.has(d)) out.push(`  ${ids.get(l.name)} --> ${ids.get(d)}`);
+  out.push('```');
+  return out;
+}
+
+function moduleDiagram(s) {
+  const node = (m, i, ind) => `${ind}m${i}["${label(m.name)}"]`;
   const out = ['```mermaid', 'flowchart LR'];
   if (s.modules.length > FOLD_ABOVE) {
     const groups = new Map();
-    for (const m of s.modules) {
+    s.modules.forEach((m, i) => {
       const g = groupOf(m, s.root);
       if (!groups.has(g)) groups.set(g, []);
-      groups.get(g).push(m);
-    }
+      groups.get(g).push([m, i]);
+    });
     let gi = 0;
     for (const [g, ms] of groups) {
-      out.push(`  subgraph g${gi++}["${label(g)}"]`, ...ms.map((m) => node(m, '    ')), '  end');
+      out.push(`  subgraph g${gi++}["${label(g)}"]`, ...ms.map(([m, i]) => node(m, i, '    ')), '  end');
     }
   } else {
-    out.push(...s.modules.map((m) => node(m, '  ')));
-  }
-  const layers = s.layers ?? [];
-  const lay = new Map(s.modules.map((m) => [m, layerOf(m, layers)?.name]));
-  const may = new Map(layers.map((l) => [l.name, new Set(l.mayDependOn ?? [])]));
-  for (const a of s.modules) {
-    for (const b of s.modules) {
-      if (a !== b && lay.get(a) && lay.get(b) && may.get(lay.get(a)).has(lay.get(b))) out.push(`  ${ids.get(a)} --> ${ids.get(b)}`);
-    }
+    out.push(...s.modules.map((m, i) => node(m, i, '  ')));
   }
   out.push('```');
   return out;
 }
 
 function renderSection(s) {
-  const out = [`## ${s.root} (${s.stack})`, '', ...diagram(s), ''];
+  const out = [`## ${s.root} (${s.stack})`, '', '### Layers diagram', '', 'An arrow means: may depend on.', '', ...layerDiagram(s), '',
+    '### Modules diagram', '', 'Modules are grouped by folder when there are many.', '', ...moduleDiagram(s), ''];
   out.push('### Layers', '', ...table(['Layer', 'Paths', 'May depend on'],
     (s.layers ?? []).map((l) => [cell(l.name), list(l.paths.map(glob)), list(l.mayDependOn)])), '');
   out.push('### Modules', '', ...table(['Module', 'Path', 'Public API'],
@@ -87,6 +81,6 @@ function renderSection(s) {
 export function renderDoc(model) {
   const out = ['---', `status: ${model.status}`, '---', '', '# Architecture', ''];
   for (const s of model.sections) out.push(...renderSection(s));
-  out.push(OPEN, '```json', JSON.stringify(model, null, 2), '```', CLOSE, '');
+  out.push(OPEN, '```json', JSON.stringify(model, null, 2).replace(/</g, '\\u003c').replace(/>/g, '\\u003e'), '```', CLOSE, '');
   return out.join('\n');
 }
