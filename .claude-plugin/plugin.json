@@ -1,0 +1,13 @@
+{
+  "name": "archmyrules",
+  "version": "0.1.0",
+  "description": "Infer a project's architecture from its imports, propose layer and boundary rules, and document them. A codemyrules sub-skill.",
+  "author": {
+    "name": "clirimajeti",
+    "url": "https://github.com/clirimajeti"
+  },
+  "repository": "https://github.com/clirimajeti/archmyrules",
+  "license": "MIT",
+  "keywords": ["architecture", "imports", "layers", "boundaries", "lint", "skills"],
+  "skills": ["./skills/archmyrules"]
+}
