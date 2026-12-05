@@ -1,6 +1,6 @@
 ---
 name: archmyrules
-description: Infer a project's architecture from its imports (layers, module boundaries with public APIs, cycles between modules), confirm it with the user in docs/architecture.md, and enforce it in the project's own tools with baselines for old violations, through Nx enforce-module-boundaries, eslint-plugin-boundaries, import/no-restricted-paths, dependency-cruiser, import-linter, ArchUnit or Konsist. A codemyrules sub-skill that also runs alone. Use when the user asks for architecture rules or architecture tests, wants to enforce their layers or module boundaries, wants to stop cycles between modules, or asks to document or check their architecture. Not for single code patterns; use eslint-pattern-rules or backend-pattern-rules for those.
+description: Infer a project's architecture from its imports (layers, module boundaries with public APIs, cycles between modules), confirm it with the user in docs/architecture.md, and enforce it in the project's own tools with baselines for old violations, through Nx enforce-module-boundaries, eslint-plugin-boundaries, import/no-restricted-paths, dependency-cruiser, import-linter, ArchUnit or Konsist. A codemyrules sub-skill that also runs alone. Use when the user asks for architecture rules or architecture tests, says "enforce our layers" or asks to enforce module boundaries, wants to stop cycles between modules, or asks to document or check their architecture. Not for single code patterns; use eslint-pattern-rules or backend-pattern-rules for those.
 version: "0.1.0"
 metadata:
   author: clirimajeti <clirimajeti@gmail.com>
@@ -22,12 +22,14 @@ The CLI (Node 22 or later, no npm dependencies, every path repo-relative with `/
 
 ```bash
 node <skill-dir>/scripts/archmyrules.mjs scan  <dir>   # { stacks, edges, unresolved, warnings? }
-node <skill-dir>/scripts/archmyrules.mjs count <dir>   # { sections, cycles, warnings? }
-node <skill-dir>/scripts/archmyrules.mjs draft <dir> [--model <file>] [--force]
-node <skill-dir>/scripts/archmyrules.mjs drift <dir>   # { uncovered, deadPaths, fixed, newCycles, newPackageCycles, missingSections }
+node <skill-dir>/scripts/archmyrules.mjs count <dir> --full   # { sections, cycles, cycleEdges, warnings? }
+node <skill-dir>/scripts/archmyrules.mjs draft <dir> [--model <file>] [--doc <file>] [--force]
+node <skill-dir>/scripts/archmyrules.mjs drift <dir> [--doc <file>]   # { uncovered, deadPaths, fixed, newCycles, newPackageCycles, missingSections }
 ```
 
 Write their output, and any model file, to a temporary folder outside the project.
+`--doc` names the model doc relative to `<dir>`; the default is `docs/architecture.md`.
+In this file, `docs/architecture.md` stands for the model doc: when the team already owns a `docs/architecture.md` (step 1), it is the path the user chose instead, every `draft` and `drift` call gets `--doc <path>`, and rule links and `protect` use that path.
 
 **Never download anything to read the graph.**
 No `npx`, `uvx`, `pip install`, `npm install` or any other download for inference: the scripts read TS/JS and JVM imports in Node, and Python imports with the project's own Python (`.venv` first) and the stdlib `ast` module.
@@ -39,11 +41,11 @@ ArchUnit or Konsist tests, import-linter contracts, dependency-cruiser rules, `e
 Never edit or remove them; new rules go beside them.
 An existing rule that looks wrong (the code mostly does what it forbids, or nothing runs it) is only reported.
 
-**Driven by codemyrules**, run steps 1 to 6 and stop before step 7: codemyrules selects once for every sub-skill and hands the picks back for steps 8 to 13.
+**Driven by codemyrules**, run steps 1 to 6 and stop before step 7 with the [hand-back](#hand-back-to-codemyrules) below: codemyrules selects once for every sub-skill, approves new dependencies in that one selection, and hands the picks back for steps 8 to 13.
 It also hands over the mode, the agent docs and the decision records it already found; reuse them instead of detecting them again.
 Run alone, run every step.
 
-**Nobody to answer** (headless, CI, "I'm not around, go with your recommendations"): keep `status: draft`, build only `status: 'rule'` proposals that need no new dependency, and list everything else in the report: the 80-95% questions, guessed modules, cycles, doc conflicts, new dependencies and agent-doc edits.
+**Nobody to answer** (headless, CI, "I'm not around, go with your recommendations"): keep `status: draft`, build only `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules, and list everything else in the report: the 80-95% questions, guessed modules, cycles, doc conflicts, new dependencies and agent-doc edits.
 A stack whose tool would be a new dependency gets no rules in that run.
 
 ## 1. Detect
@@ -59,21 +61,24 @@ The project is the current working directory, unless the user names another fold
 - **The tools the project runs**: the ESLint version (`node_modules/.bin/eslint --version`), the Python environment that holds the dev tools, the Gradle or Maven wrapper.
 - **Decision records and docs**: `docs/adr/`, `docs/decisions/`, `notes/decisions/`, `ADR-*.md`, `docs/`, the README.
 - **Agent docs**: every `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/*.md`, `.cursor/rules/`.
-- **A previous run**: `docs/architecture.md`.
+- **A previous run**: a doc with an `<!-- archmyrules:model -->` block, at `docs/architecture.md` or at a path a `--doc` run used before (search for the marker).
   With `status: confirmed` in its model block, go to [Re-runs and drift](#re-runs-and-drift) instead of steps 2 to 6.
   With `status: draft`, its model block is the starting point for step 4: keep every edit the user made to it.
+- **A team-written `docs/architecture.md`**, one without the model block, is not a previous run: it is a doc for step 3, and archmyrules never replaces or edits it.
+  Ask where the model doc goes, recommending `docs/architecture/model.md`, and pass that path as `--doc`; with nobody to answer, use the recommended path and say so in the report.
 
 Done when every source root has its stack, its tool (or "none") and its existing rules, one line each.
 
 ## 2. Count
 
-Run `count <dir>` once for the whole repo.
+Run `count <dir> --full` once for the whole repo.
 It scans the imports, finds the packages, the modules with their public API and the layers, and counts every direction per import edge.
 It returns one section per package with `modules`, `guessed`, `layers`, `proposals`, module `cycles`, `noPublicApi`, `packageDirections` and `unresolved`, plus package-level `cycles` and `warnings`.
+`--full` adds the complete lists: `violations` on every proposal (all its `against` edges) and `cycleEdges` beside `cycles` (the import edges inside each cycle).
 Each proposal carries `status: 'rule' | 'ask' | 'none'` from the 95% and 80% thresholds, oriented along the majority direction.
 
 Read it as [`references/inference.md`](references/inference.md) describes: what each field means, which proposal becomes a rule and which a question, and what `guessed`, `noPublicApi`, `unresolved` and `warnings` change.
-A proposal's `evidence` holds at most 20 edges; for the full list behind a proposal or a cycle, run `scan <dir>` and filter its `edges`.
+A proposal's `evidence` holds at most 20 edges for showing; the model always takes `violations` and `cycleEdges`.
 
 Done when you can state, per section, its modules, its layers and each proposal with its share and status.
 
@@ -108,11 +113,12 @@ Turn the count into the model, section by section:
 - `rules`: one per kept proposal, plus each existing rule from step 1 with `source: 'existing'` and its own tool, plus each doc statement that becomes a rule.
   Proposals with `status: 'rule'` go in; `ask` proposals, boundaries of guessed modules and cycles are questions in step 6 and go in once the user says yes.
 - `id`: kebab-case, stable, unique in the file (`application-no-web`, `billing-public-api`, `no-module-cycles`); prefix the section when two sections would clash.
-  Rule messages link to it as `docs/architecture.md#rule-<id>`.
+  Rule messages link to it as `docs/architecture.md#rule-<id>` (or the `--doc` path).
 - `text` says the rule; `reason` says why (the doc statement, or the share it was inferred from).
 - `tool`: from [`references/tools.md`](references/tools.md) "Which tool", the tool the project already runs first.
-- `violations`: every import edge that breaks the rule today, `{ from, to, line }`, the full list and not only the 20 in `evidence`.
-  A cycle rule lists the cycle's import edges.
+- `violations`: every import edge that breaks the rule today, `{ from, to, line }`: the proposal's `violations` from `count --full`, unchanged.
+  A cycle rule takes the `cycleEdges` entry of each cycle it lists.
+  A doc rule with no proposal behind it has no violations, or the user's conflict answer decides them.
 - `conflicts`: one entry per doc statement the code breaks, until the user decides it.
 
 Done when every section has its layers, modules, rules with full violation lists, and conflicts.
@@ -153,7 +159,7 @@ Apply the answers to the block, set `status` to `confirmed` only when the user c
 Without `AskUserQuestion`, ask the same questions as a numbered list in chat.
 
 With nobody to answer, ask nothing: leave the doc at `status: draft` and put every open question in the report.
-Driven by codemyrules, stop here and hand back the model and its rules as candidates.
+Driven by codemyrules, stop here with the [hand-back](#hand-back-to-codemyrules).
 
 Done when the doc is confirmed, or is a draft with every open question listed.
 
@@ -164,7 +170,7 @@ Ask the mode once, unless the user or codemyrules already gave it (header `Mode`
 - **Manual**: one multi-select `AskUserQuestion` with every confirmed rule, its tool and its violation count, up to 4 options per question and 4 questions per call.
 
 A rule whose tool is a new dependency is built only after the user approves that dependency, with the exact change shown: the manifest line and the install command of the project's package manager, pinned.
-With nobody to answer, take automatic, build only rules from `status: 'rule'` proposals whose tool needs no new dependency, and list the rest in the report.
+With nobody to answer, take automatic, build only rules from `status: 'rule'` proposals whose tool needs no new dependency, never a boundary rule on guessed modules, and list the rest in the report.
 
 Done when every rule is picked, not picked, or waiting for a dependency answer.
 
@@ -252,3 +258,15 @@ Read the docs again (step 3) for new statements that contradict the model.
 Turn each item into a proposal: add the module with its rules, fix or drop the dead path, remove the fixed entries from the model and from the tool's baseline, add the cycle to a rule or fix it, resolve the new conflict.
 Ask them in one `AskUserQuestion` round, apply the accepted ones to the block, re-render with `draft <dir>`, and continue at step 8 for every rule that changed.
 With nobody to answer, apply nothing and list the proposals in the report.
+Driven by codemyrules, stop after applying the accepted proposals with the same [hand-back](#hand-back-to-codemyrules), listing the new and changed rules.
+
+## Hand-back to codemyrules
+
+When codemyrules drives the run, archmyrules stops after step 6 (or after the drift proposals) and hands back:
+1. **The model doc**: its path (`docs/architecture.md` or the `--doc` path) and its `status`.
+2. **Per rule**, one entry: `id`, `kind` (`layer`, `boundary` or `cycle`), `tool`, the violation count, `source` (`inferred`, `doc` or `existing`), and `needsDependency`: the package and pinned version it would add with the manifest it goes into (`eslint-plugin-boundaries@x.y.z` in `package.json` devDependencies), or `none`.
+   Existing rules are listed for de-duplication only; they are never built or changed.
+3. **Open questions**: the 80-95% proposals with their shares, the doc conflicts, the guessed modules, the cycles and the modules without a public API, each with the recommended answer.
+
+codemyrules puts the rules and the dependency approvals into its one selection and returns the picks; archmyrules then runs steps 8 to 12 for them, and step 12 hands the loop entries and protect paths back.
+

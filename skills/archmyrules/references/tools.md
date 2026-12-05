@@ -44,6 +44,7 @@ Every rule's message says the rule, the reason with its link, and the fix, in th
 
 For example: "application must not import web, web calls application and never the other way (docs/architecture.md#rule-application-no-web). Move the shared code into application or domain."
 Where a tool has no message field, the rule's name or the test's name carries the id.
+When the model lives in another file because the team owns `docs/architecture.md` (SKILL.md step 1), every link uses that file instead, such as `docs/architecture/model.md#rule-<id>`, and so does `protect`.
 
 ## Loop entries and protect
 
@@ -64,6 +65,8 @@ They need ESLint 9.24 or later; check with `node_modules/.bin/eslint --version`.
 CI enforces the rules on new code; the ESLint suggestions layer is not used for architecture rules, because CI does not run it.
 
 - Only rules set to `"error"` are suppressed, so set every architecture rule to `"error"`.
+- Before suppressing, run ESLint once and list the open errors of that ESLint rule that come from the team's own settings (their boundaries policies, their zones, their Nx constraints).
+  Those are not archmyrules' violations: show them to the user and suppress them only on the user's yes; with nobody to answer, do not run `--suppress-rule` for that ESLint rule, leave the new rules out of the build, and report why.
 - Suppress only the architecture rules, not every error in the project:
 
   ```bash
@@ -101,6 +104,7 @@ Rules between Nx projects (the model's packages), through tags.
   The rule also reports circular dependencies between projects (`ignoredCircularDependencies` exempts pairs).
 - **Message**: no custom message per constraint; the comment above it carries the id, and the agent-doc pointer line (SKILL.md step 11) leads the agent to the doc.
   So never offer to delete an agent-doc line for an Nx rule.
+- **Verify**: Nx messages carry no `#rule-<id>`, so count hits per model rule by the source and target tags (or project names) the message names, matched against the constraint's `sourceTag` and its forbidden tags.
 - **Baseline**: ESLint bulk suppressions with `--suppress-rule @nx/enforce-module-boundaries`.
 - **Loop**: the project's `eslint` entry; when codemyrules already lints with ESLint, nothing new.
 
@@ -146,8 +150,12 @@ Write the form of the installed major version (`node_modules/eslint-plugin-bound
               message: 'application must not import web, web calls application and never the other way (docs/architecture.md#rule-application-no-web). Move the shared code into application or domain.',
             },
             {
-              from: { element: { type: 'feature', captured: { name: '!{{ to.element.captured.name }}' } } },
-              disallow: { to: { element: { type: 'feature', fileInternalPath: '!index.ts' } } },
+              from: { element: { type: 'feature' } },
+              disallow: { to: { element: {
+                type: 'feature',
+                captured: { name: '!{{ from.element.captured.name }}' },
+                fileInternalPath: '!index.ts',
+              } } },
               message: 'Import another feature only through its index.ts, features keep their internals private (docs/architecture.md#rule-features-public-api). Import from the feature folder instead.',
             },
           ],
@@ -158,6 +166,7 @@ Write the form of the installed major version (`node_modules/eslint-plugin-bound
   ```
 
   `default: 'allow'` keeps every dependency no policy names allowed, so only the model's rules fail.
+  Templates that refer to the importing file go in the `to` selector (`{{ from.element.captured.name }}`); every selector value is a micromatch pattern rendered from the template, so a leading `!` negates it: "another feature" and "any file but its `index.ts`".
   Messages use `{{ }}` templates (`{{ from.element.types.[0] }}`, `{{ dependency.source }}`).
   The plugin needs a resolver that knows the project's path aliases (`eslint-import-resolver-typescript` when the project has it).
 - **Baseline**: ESLint bulk suppressions with `--suppress-rule boundaries/dependencies`.
@@ -243,7 +252,9 @@ TS/JS rules outside ESLint, and the choice when ESLint is older than 9.24.
   };
   ```
 
-  `name` is the id and shows in every reporter; `comment` carries the rest of the message.
+  `name` is the id and shows in every reporter.
+  `comment` holds the whole message: the rule, the reason with `(docs/architecture.md#rule-<id>)`, and the fix.
+  dependency-cruiser itself treats `comment` as documentation, but the codemyrules loop reads it from the run's `summary.ruleSetUsed.forbidden` and shows it as the finding's message, so the agent sees the reason and the fix, and the delete option for a covered agent-doc line stays open.
   `scope: 'folder'` finds cycles between folders even without a cycle between files; it reports folder pairs, not import lines, so compare its hits with the cycle's module pairs, and narrow `path` when sub-folders inside one module add hits.
   `tsPreCompilationDeps: true` makes type-only imports count, as they do in the model; in the team's config, ask before changing a shared option.
 - **Verify**: run without `--ignore-known` and count `summary.violations` by `rule.name`:
@@ -455,25 +466,31 @@ Docs: https://docs.konsist.lemonappdev.com/writing-tests/architecture-assert
 ## JVM tests in the loop
 
 ArchUnit and Konsist rules run as tests, so they reach the feedback loop as JUnit XML (format `junit`), with `scope: "project"`, because the test run takes no file list.
-Time one filtered run, after one warm-up run so the Gradle daemon and the build cache are ready:
+Time one filtered run the way the loop will see it: after an edit to production code, not an up-to-date run (an unchanged second Gradle run is UP-TO-DATE and takes about a second).
+Run the tests once so the daemon is warm, touch one main source file, then time the filtered run:
 
 ```bash
-time ./gradlew test --tests '*ArchitectureTest*'
+touch src/main/kotlin/com/acme/orders/Order.kt
+time ./gradlew test --tests '*ArchitectureTest*' --rerun
 time mvn -q test -Dtest='*ArchitectureTest*' -Dsurefire.failIfNoSpecifiedTests=false
 ```
+
+`--rerun` needs Gradle 7.6 or later; with older Gradle, run `./gradlew cleanTest test --tests '*ArchitectureTest*'` instead.
+Maven runs the tests every time, so its plain run is the time to compare.
 
 - **Under 30 seconds**: the full tier, with `scope: "project"` and format `junit`.
   The end-of-turn check shares one 60-second budget with every other linter, which is why the limit is 30 seconds.
 - **30 seconds or more**: CI only; no loop entry, and the report says so with the time measured.
 
-The `junit` format reads JUnit XML from the command's output, so the command runs the tests and then prints the report files:
+The command is the plain test command, with no shell around it.
+The entry's `"report"` names the JUnit XML files as a glob relative to the entry's `cwd`; after the command exits, the loop reads and parses the files matching it that this run wrote, and ignores older ones:
 
 ```json
-{ "name": "architecture-tests", "format": "junit", "command": ["sh", "-c", "./gradlew -q test --tests '*ArchitectureTest*'; cat build/test-results/test/TEST-*ArchitectureTest*.xml"], "extensions": [".kt", ".java"], "tier": "full", "scope": "project" }
+{ "name": "architecture-tests", "format": "junit", "command": ["./gradlew", "-q", "test", "--tests", "*ArchitectureTest*"], "report": "build/test-results/test/TEST-*.xml", "extensions": [".kt", ".java"], "tier": "full", "scope": "project" }
 ```
 
-- Maven writes the files to `target/surefire-reports/TEST-*ArchitectureTest*.xml`.
-- In a multi-project build, set `"cwd"` to the subproject, or point the path at its `build/` folder.
-- On Windows, run the same through `pwsh -NoProfile -Command` instead of `sh -c`.
+- Maven: `"command": ["mvn", "-q", "test", "-Dtest=*ArchitectureTest*", "-Dsurefire.failIfNoSpecifiedTests=false"]`, `"report": "target/surefire-reports/TEST-*.xml"`.
+- In a multi-project build, set `"cwd"` to the subproject that holds `ArchitectureTest`, so the glob points at its `build/` or `target/` folder.
+- On Windows, the command is `gradlew.bat` or `mvn.cmd`.
 
 Protect, in addition to each tool's files: nothing in the build files; say in the report that a test dependency or test filter in `build.gradle(.kts)` or `pom.xml` is not guarded.

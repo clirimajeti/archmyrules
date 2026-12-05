@@ -7,10 +7,13 @@ The anti-goal is a habit that becomes a rule: a direction most imports happen to
 ## What `count` returns
 
 ```bash
-node <skill-dir>/scripts/archmyrules.mjs count <dir> > <tmp>/count.json
+node <skill-dir>/scripts/archmyrules.mjs count <dir> --full > <tmp>/count.json
 ```
 
-Top level: `sections` (one per package), `cycles` (cycles between packages), and `warnings` when a scan step failed in part.
+Always run it with `--full`: then every proposal also carries `violations`, the complete list of its `against` edges, and every cycle its edges (below).
+Without `--full` the output is the same minus those lists.
+
+Top level: `sections` (one per package), `cycles` (cycles between packages), `cycleEdges` (with `--full`: per package cycle, the imports between its packages, in the same order as `cycles`), and `warnings` when a scan step failed in part.
 Per section:
 - `root`, `stack` (`ts`, `python` or `jvm`) and `packages`: the package the section covers; `root` is `""` for a repo that is one package.
 - `modules`: `{ name, path, paths, publicApi }` per feature module.
@@ -22,6 +25,7 @@ Per section:
   Layers carry no `mayDependOn`: that comes from the proposals you keep.
 - `proposals`: see below.
 - `cycles`: lists of module paths that depend on each other in a loop (strongly connected groups).
+- `cycleEdges` (with `--full`): per cycle, in the same order as `cycles`, every import edge `{ from, to, line }` between two of its modules.
 - `noPublicApi`: module paths with no public API file; they get no boundary proposal, since every import into them would count as internal.
 - `packageDirections`: `{ from, to, count }` imports from this package into other packages.
 - `unresolved`: imports in this section the scan could not resolve to a file.
@@ -32,7 +36,7 @@ Type-only (`import type`) and dynamic (`import()`, `require()`) imports count to
 
 ## Proposals and thresholds
 
-Each proposal is `{ kind, from, to, follow, against, share, status, evidence }`, with `share = follow / (follow + against)`:
+Each proposal is `{ kind, from, to, follow, against, share, status, evidence, violations }`, with `share = follow / (follow + against)`:
 
 | share | status | meaning |
 |---|---|---|
@@ -48,8 +52,8 @@ Each proposal is `{ kind, from, to, follow, against, share, status, evidence }`,
 - **Boundary proposal** (`kind: 'boundary'`): `from` is `*`, `to` is the module path.
   `follow` counts imports from other modules into its public API, `against` imports into its internals.
   The rule it proposes: "other modules import `<module>` only through its public API".
-- `evidence` holds up to 20 of the `against` edges.
-  When `against` is larger, take the full list from `scan` (`edges` whose `from` and `to` fall in the two groups), because the model's violation list must be complete for step 9.
+- `evidence` holds up to 20 of the `against` edges, for showing; `violations` (with `--full`) holds all of them.
+  The model's rule takes `violations` as it is, because step 9 compares the tool's hits with it.
 
 **Folder names raise confidence, never the threshold.**
 When a layer proposal runs the usual way (web to application to domain, and infrastructure either below application or depending on domain), say so in its question, and recommend "enforce" for an `ask` proposal.
@@ -72,10 +76,10 @@ Ask whether it has one under another name (a `public.ts`, an `api` package) and 
 ## Cycles
 
 Module `cycles` are listed per section, package cycles at the top level.
-Offer "no cycles" only after showing the count: the number of cycles, the modules in each, and the import edges that close each loop (from `scan`).
+Offer "no cycles" only after showing the count: the number of cycles, the modules in each, and the import edges of each loop (its `cycleEdges` entry).
 Then the user decides: enforce it with today's edges in the baseline, fix them first, or not now.
 Recommend enforcing when there are few edges to baseline (up to about 20 in all); above that, recommend fixing or "not now", since a large baseline hides the loops it should prevent.
-A cycle rule's `violations` are the import edges of every listed cycle, so `drift` can tell a listed cycle from a new one.
+A cycle rule's `violations` are the `cycleEdges` of every cycle it lists, so `drift` can tell a listed cycle from a new one.
 With nobody to answer, build no cycle rule and list the cycles in the report.
 Cycles between files inside one module are out of scope.
 
