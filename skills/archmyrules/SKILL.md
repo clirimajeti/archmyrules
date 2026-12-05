@@ -238,14 +238,14 @@ Done when every built rule has its loop entry or a reason it has none.
 Keep it short, one part per source root:
 - each rule: id, tool, file, violations in the baseline, and the verify result
 - the baselines with their entry counts, and how they shrink (fix the import, then prune the entry)
-- dependencies added, with the exact change, and those proposed but not added
+- dependencies added, with the exact change, and those proposed but not added, each with its manifest file and the exact line it would add, pinned or with a placeholder for the version the user approves
 - `docs/architecture.md`: its status, and the doc and agent-doc lines changed, shortened or kept
 - the loop entries and protect paths, or why a tool has none (a JVM run over 30 seconds)
 - existing rules that look wrong, reported only
 - not built: open questions, `ask` proposals, guessed modules, cycles, doc conflicts, rules waiting for a dependency, unsupported stacks
 - the count's warnings and unresolved imports, when they could change a proposal
 
-With nobody to answer, end with the open questions as a numbered list, each with your recommended answer and its reason, so the next run with a person present can confirm the draft.
+With nobody to answer, end with the open questions as a numbered list, each with your recommended answer and its reason (a doc conflict too: name the side you recommend, not only the options), so the next run with a person present can confirm the draft.
 Put every one of them in the report itself, also when a decisions file holds them too, and say that `docs/architecture.md` stays a draft until someone confirms it.
 
 ## Re-runs and drift
