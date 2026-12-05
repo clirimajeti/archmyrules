@@ -82,3 +82,33 @@ test('count CLI: sections, noPublicApi, package cycles', () => {
   assert.deepEqual(out.cycles, [['packages/a', 'packages/b']]);
   assert.equal(out.sections[0].unresolved, 0);
 });
+
+test('a layer pair with edges only in the reverse direction is oriented the other way', () => {
+  const [p] = propose(0, 5);
+  assert.deepEqual([p.from, p.to, p.follow, p.against, p.share, p.status, p.evidence.length], ['application', 'web', 5, 0, 1, 'rule', 0]);
+});
+
+test('count CLI end to end: layers, modules, proposals, noPublicApi', () => {
+  const root = mkdtempSync(join(tmpdir(), 'amr-e2e-'));
+  const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+  w('src/features/orders/index.ts', 'export {};\n');
+  w('src/features/orders/web/a.ts', "import '../repository/r'\n");
+  w('src/features/orders/repository/r.ts', 'export {};\n');
+  w('src/features/billing/web/b.ts', "import '../repository/r'\nimport '../../orders/repository/r'\n");
+  w('src/features/billing/repository/r.ts', 'export {};\n');
+  const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'archmyrules.mjs');
+  const out = JSON.parse(execFileSync('node', [cli, 'count', root], { encoding: 'utf8' }));
+  assert.equal(out.sections.length, 1);
+  const s = out.sections[0];
+  assert.equal(s.stack, 'ts');
+  assert.deepEqual(s.modules.map((m) => m.name), ['billing', 'orders']);
+  assert.deepEqual(s.layers.map((l) => l.name), ['web', 'infrastructure']);
+  const layer = s.proposals.find((p) => p.kind === 'layer');
+  assert.deepEqual([layer.from, layer.to, layer.follow, layer.against, layer.status], ['web', 'infrastructure', 3, 0, 'rule']);
+  const boundary = s.proposals.filter((p) => p.kind === 'boundary');
+  assert.equal(boundary.length, 1);
+  assert.deepEqual([boundary[0].to, boundary[0].follow, boundary[0].against], ['src/features/orders', 0, 1]);
+  assert.deepEqual(s.noPublicApi, ['src/features/billing']);
+  assert.deepEqual(s.packageDirections, []);
+  assert.deepEqual(out.cycles, []);
+});

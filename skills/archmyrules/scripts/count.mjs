@@ -46,7 +46,7 @@ export function layerProposals(dirs, layers) {
       if (a + b === 0) continue;
       out.push(a >= b
         ? proposal('layer', layers[i].name, layers[j].name, a, b, ba?.edges ?? [])
-        : proposal('layer', layers[j].name, layers[i].name, b, a, ab.edges));
+        : proposal('layer', layers[j].name, layers[i].name, b, a, ab?.edges ?? []));
     }
   }
   return out;
