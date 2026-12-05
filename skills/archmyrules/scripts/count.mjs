@@ -70,7 +70,8 @@ export function layerOrder(proposals) {
 }
 
 // Edges that go down one layer follow the strict order; edges that go down over a layer or more are against it.
-export function skipProposal(edges, layerOf, order, { full = false } = {}) {
+// With `capAsk` (the order uses an `ask` pair) the status is at most `ask`. With `full`, `pairs` splits `violations` per layer pair two or more apart.
+export function skipProposal(edges, layerOf, order, { full = false, capAsk = false } = {}) {
   if (!order || order.length < 3) return null;
   let follow = 0;
   const against = [];
@@ -84,7 +85,17 @@ export function skipProposal(edges, layerOf, order, { full = false } = {}) {
     else if (gap > 1) against.push({ from: e.from, to: e.to, line: e.line });
   }
   if (follow + against.length === 0) return null;
-  return proposal('skip', order[0], order[order.length - 1], follow, against.length, against, full);
+  const p = proposal('skip', order[0], order[order.length - 1], follow, against.length, against, full);
+  if (capAsk && p.status === 'rule') p.status = 'ask';
+  if (full) {
+    p.pairs = [];
+    for (let i = 0; i < order.length; i++) {
+      for (let j = i + 2; j < order.length; j++) {
+        p.pairs.push({ from: order[i], to: order[j], violations: against.filter((x) => layerOf(x.from) === order[i] && layerOf(x.to) === order[j]) });
+      }
+    }
+  }
+  return p;
 }
 
 // Modules without a public API are skipped: every import into them would count as internal.
@@ -161,7 +172,7 @@ export function countSections(scan, packages, files, { findModules, findLayers }
     const moduleDirs = directions(edges, (f) => moduleOf(f, found.modules)?.path ?? null);
     const layerProps = layerProposals(directions(edges, (f) => layerOf(f, layers)), layers, { full });
     const order = layerOrder(layerProps);
-    const skip = skipProposal(edges, (f) => layerOf(f, layers), order, { full });
+    const skip = skipProposal(edges, (f) => layerOf(f, layers), order, { full, capAsk: layerProps.some((p) => p.status === 'ask') });
     const proposals = [
       ...layerProps,
       ...(skip ? [skip] : []),

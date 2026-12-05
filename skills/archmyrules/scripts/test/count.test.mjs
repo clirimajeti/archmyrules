@@ -239,3 +239,39 @@ test('count CLI: layerOrder and a skip proposal; none when the layer directions 
   assert.equal(cyc.layerOrder, null);
   assert.equal(cyc.proposals.some((p) => p.kind === 'skip'), false);
 });
+
+test('skipProposal --full: pairs split the skip edges on a 4-layer chain, zero-violation pairs included', () => {
+  const order = ['a', 'b', 'c', 'd'];
+  const lo = (f) => f[0];
+  const e = (from, to, n) => Array.from({ length: n }, (_, i) => ({ from: `${from}/f${i}.ts`, to: `${to}/g${i}.ts`, line: i + 1 }));
+  const edges = [...e('a', 'b', 30), ...e('b', 'c', 30), ...e('c', 'd', 30), ...e('a', 'c', 2), ...e('a', 'd', 1)];
+  assert.equal('pairs' in skipProposal(edges, lo, order), false);
+  const p = skipProposal(edges, lo, order, { full: true });
+  assert.deepEqual([p.follow, p.against, p.violations.length], [90, 3, 3]);
+  assert.deepEqual(p.pairs.map((x) => [x.from, x.to, x.violations.length]), [['a', 'c', 2], ['a', 'd', 1], ['b', 'd', 0]]);
+  assert.deepEqual(p.pairs[1].violations, [{ from: 'a/f0.ts', to: 'd/g0.ts', line: 1 }]);
+});
+
+test('skipProposal is capped at ask when the order uses an ask pair', () => {
+  const edges = [...adjacent(40), ...skips(1)];
+  assert.equal(skipProposal(edges, layerOf3, order3).status, 'rule');
+  assert.equal(skipProposal(edges, layerOf3, order3, { capAsk: true }).status, 'ask');
+  assert.equal(skipProposal([...adjacent(40), ...skips(20)], layerOf3, order3, { capAsk: true }).status, 'none');
+});
+
+test('count CLI: an ask layer pair caps the skip proposal at ask', () => {
+  const root = mkdtempSync(join(tmpdir(), 'amr-cap-'));
+  const files = {};
+  for (let i = 0; i < 30; i++) {
+    files[`src/web/w${i}.ts`] = "import '../application/a0'\n";
+    files[`src/application/a${i}.ts`] = "import '../infrastructure/i0'\n";
+    files[`src/infrastructure/i${i}.ts`] = 'export {};\n';
+  }
+  for (let i = 0; i < 4; i++) files[`src/application/back${i}.ts`] = "import '../web/w0'\n";
+  files['src/web/skip.ts'] = "import '../infrastructure/i1'\n";
+  for (const [p, s] of Object.entries(files)) { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); }
+  const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'archmyrules.mjs');
+  const sec = JSON.parse(execFileSync('node', [cli, 'count', root], { encoding: 'utf8' })).sections[0];
+  assert.equal(sec.proposals.find((p) => p.from === 'web' && p.to === 'application').status, 'ask');
+  assert.equal(sec.proposals.find((p) => p.kind === 'skip').status, 'ask');
+});

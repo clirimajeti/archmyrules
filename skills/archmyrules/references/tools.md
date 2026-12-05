@@ -469,7 +469,7 @@ An accepted skip proposal (inference.md) means strict layering: each layer depen
 A rejected one means relaxed layering: each layer may depend on every layer below it.
 Down-to-up edges are the layer proposals' concern and stay forbidden in both forms.
 In the model, strict gives `mayDependOn` the next layer only; relaxed gives it every layer below.
-The rule id is `<top>-no-skip` (for example `web-no-skip-infrastructure`), one rule per pair that is two or more layers apart, with the skip edges from `violations` as its baseline.
+The model holds one rule per pair of layers two or more apart, with id `<from>-no-skip-<to>` (for example `web-no-skip-infrastructure`), and the `violations` of that pair from the proposal's `pairs` as its baseline.
 Each tool below shows the strict form for the order web, application, infrastructure; a relaxed order needs no extra rule.
 - **ArchUnit**: `layeredArchitecture()` with one `mayOnlyBeAccessedByLayers` per layer naming only the layer directly above, so a call over a layer fails.
   Relaxed names every layer above.
@@ -488,16 +488,19 @@ Each tool below shows the strict form for the order web, application, infrastruc
       .because("web goes through application (docs/architecture.md#rule-web-no-skip-infrastructure). Call an application service instead"));
   ```
 
+  The model still has one rule per pair; a layered test that covers several pairs lists their ids in `.as(...)`, or use one `noClasses()` rule per pair, which keeps each id and baseline apart.
   This also forbids every upward edge, so it replaces the single `noClasses()` layer rules of the same order; keep one form per pair.
 - **Konsist**: `assertArchitecture` allows what a layer lists in `dependsOn` and nothing else, so strict lists one layer and relaxed lists all below.
 
   ```kotlin
-  val web = Layer("web", "com.acme.web..")
-  val application = Layer("application", "com.acme.application..")
-  val infrastructure = Layer("infrastructure", "com.acme.infrastructure..")
-  web.dependsOn(application)
-  application.dependsOn(infrastructure)
-  infrastructure.dependsOnNothing()
+  Konsist.scopeFromProject().assertArchitecture {
+      val web = Layer("web", "com.acme.web..")
+      val application = Layer("application", "com.acme.application..")
+      val infrastructure = Layer("infrastructure", "com.acme.infrastructure..")
+      web.dependsOn(application)
+      application.dependsOn(infrastructure)
+      infrastructure.dependsOnNothing()
+  }
   ```
 
   Relaxed: `web.dependsOn(application, infrastructure)`.
@@ -506,12 +509,12 @@ Each tool below shows the strict form for the order web, application, infrastruc
   It has no strict mode.
   For strict layering keep the `layers` contract for the upward direction and add one `forbidden` contract per skip pair (`source_modules` the upper layer, `forbidden_modules` the layer two or more below, `allow_indirect_imports = True`), so only direct skips show.
   Skip edges go in `ignore_imports`.
-- **dependency-cruiser**: one `forbidden` rule per skip pair, named `<top>-no-skip-<bottom>`, with `from` the upper layer and `to` the layer two or more below (the same form as `application-no-web` above).
+- **dependency-cruiser**: one `forbidden` rule per skip pair, named `<from>-no-skip-<to>`, with `from` the upper layer and `to` the layer two or more below (the same form as `application-no-web` above).
   Relaxed needs no rule for these pairs.
 - **eslint-plugin-boundaries**: with `default: 'allow'`, one `disallow` policy per skip pair, as for `application-no-web` above.
   The other way is `default: 'disallow'` with one `allow` policy per layer listing the one layer below; then every new element type needs its own allow policy, so prefer the per-pair form.
   `import/no-restricted-paths` is the same: one `zones` entry per skip pair, with `target` the upper layer and `from` the lower one.
-- Nx: a skip is a tag constraint, `depConstraints` with `sourceTag: 'layer:web'` and `onlyDependOnLibsWithTags: ['layer:application']` for strict, or the tags of every layer below for relaxed.
+- Nx: a skip is a tag constraint, `depConstraints` with `sourceTag: 'layer:web'` and `onlyDependOnLibsWithTags: ['layer:web', 'layer:application']` for strict (the layer's own tag stays in the list, or imports inside the layer fail), or its own tag and the tags of every layer below for relaxed.
   This works between Nx projects only.
 
 Docs: https://www.archunit.org/userguide/html/000_Index.html, https://docs.konsist.lemonappdev.com/writing-tests/architecture-assert, https://import-linter.readthedocs.io/en/stable/contract_types/layers/
