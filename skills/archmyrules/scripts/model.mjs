@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 // The model block is the source of truth; tables and diagram are views rendered from it.
 const OPEN = '<!-- archmyrules:model -->';
 const CLOSE = '<!-- /archmyrules:model -->';
@@ -78,9 +80,27 @@ function renderSection(s) {
   return out;
 }
 
+const HASH_RE = /^<!-- archmyrules:views sha256=([0-9a-f]{64}) -->\r?\n/m;
+const sha = (t) => createHash('sha256').update(t).digest('hex');
+
+// Everything outside the model block, without the hash line, line endings as \n.
+function outside(markdown) {
+  const a = markdown.indexOf(OPEN);
+  const b = markdown.indexOf(CLOSE, a + OPEN.length);
+  const rest = a < 0 || b < 0 ? markdown : markdown.slice(0, a) + markdown.slice(b + CLOSE.length);
+  return rest.replace(HASH_RE, '').replace(/\r\n/g, '\n');
+}
+
+// True when the text outside the block still hashes to the stored value; a doc without the hash line counts as edited.
+export function viewsIntact(markdown) {
+  const m = HASH_RE.exec(markdown);
+  return !!m && m[1] === sha(outside(markdown));
+}
+
 export function renderDoc(model) {
   const out = ['---', `status: ${model.status}`, '---', '', '# Architecture', ''];
   for (const s of model.sections) out.push(...renderSection(s));
-  out.push(OPEN, '```json', JSON.stringify(model, null, 2).replace(/</g, '\\u003c').replace(/>/g, '\\u003e'), '```', CLOSE, '');
-  return out.join('\n');
+  const block = [OPEN, '```json', JSON.stringify(model, null, 2).replace(/</g, '\\u003c').replace(/>/g, '\\u003e'), '```', CLOSE, ''];
+  const hash = sha(outside([...out, ...block].join('\n')));
+  return [...out, `<!-- archmyrules:views sha256=${hash} -->`, ...block].join('\n');
 }

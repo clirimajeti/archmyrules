@@ -7,7 +7,7 @@ import { scanTs } from './scan-ts.mjs';
 import { scanPython } from './scan-python.mjs';
 import { findLayers, findModules, findPackages } from './modules.mjs';
 import { countSections } from './count.mjs';
-import { readModel, renderDoc } from './model.mjs';
+import { readModel, renderDoc, viewsIntact } from './model.mjs';
 
 const TS_EXT = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'];
 
@@ -79,8 +79,7 @@ if (cmd === 'scan' || cmd === 'count') {
     }
     if (!rest.includes('--force') && existsSync(docPath)) {
       const existing = readFileSync(docPath, 'utf8');
-      const prior = readModel(existing);
-      if (!prior || existing !== renderDoc(prior)) {
+      if (!viewsIntact(existing)) {
         console.error('archmyrules: docs/architecture.md has edits outside the model block; rerun with --force to replace them');
         process.exit(3);
       }

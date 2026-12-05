@@ -99,7 +99,7 @@ test('draft CLI: --model writes the doc, no --model re-renders from the block, e
   assert.match(out, /^wrote docs\/architecture\.md \(status: draft\)\n/);
   const doc = join(dir, 'docs', 'architecture.md');
   const first = readFileSync(doc, 'utf8');
-  writeFileSync(doc, first.replace('status": "draft"', 'status": "confirmed"').replace('status: draft', 'status: confirmed'));
+  writeFileSync(doc, first.replace('status": "draft"', 'status": "confirmed"'));
   execFileSync('node', [CLI, 'draft', dir]);
   assert.match(readFileSync(doc, 'utf8'), /^---\nstatus: confirmed\n---\n/);
   writeFileSync(f, '{bad');
@@ -123,4 +123,37 @@ test('draft CLI: edits outside the block refuse with exit 3 unless --force', () 
   execFileSync('node', [CLI, 'draft', dir, '--model', f, '--force']);
   assert.ok(!readFileSync(doc, 'utf8').includes('My own notes.'));
   execFileSync('node', [CLI, 'draft', dir, '--model', f]);
+});
+
+test('draft CLI guard protects only text outside the block', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'am-draft-'));
+  const f = join(dir, 'm.json');
+  writeFileSync(f, JSON.stringify(model()));
+  execFileSync('node', [CLI, 'draft', dir, '--model', f]);
+  const doc = join(dir, 'docs', 'architecture.md');
+  const run = () => spawnSync('node', [CLI, 'draft', dir], { encoding: 'utf8' });
+  // block-only edit: new reason shows up in the table, no --force needed
+  writeFileSync(doc, readFileSync(doc, 'utf8').replace('"reason": "Billing owns its tables."', '"reason": "Changed reason."'));
+  assert.equal(run().status, 0);
+  assert.match(readFileSync(doc, 'utf8'), /\| Changed reason\. \|/);
+  // status-only change in the block: frontmatter follows
+  writeFileSync(doc, readFileSync(doc, 'utf8').replace('"status": "draft"', '"status": "confirmed"'));
+  assert.equal(run().status, 0);
+  assert.match(readFileSync(doc, 'utf8'), /^---\nstatus: confirmed\n---\n/);
+  // table edit refuses and leaves the file alone
+  const edited = readFileSync(doc, 'utf8').replace('Changed reason.', 'Hand edit.');
+  writeFileSync(doc, edited);
+  const r = run();
+  assert.equal(r.status, 3);
+  assert.equal(readFileSync(doc, 'utf8'), edited);
+  // a doc without the hash line counts as edited
+  writeFileSync(doc, edited.replace(/<!-- archmyrules:views[^\n]*\n/, ''));
+  assert.equal(run().status, 3);
+});
+
+test('hash line is ignored by readModel; round trip stays exact', () => {
+  const m = model();
+  const md = renderDoc(m);
+  assert.match(md, /<!-- archmyrules:views sha256=[0-9a-f]{64} -->\n<!-- archmyrules:model -->/);
+  assert.deepEqual(readModel(md), m);
 });
