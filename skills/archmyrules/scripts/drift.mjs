@@ -3,20 +3,31 @@ import { moduleOf } from './modules.mjs';
 const modPaths = (m) => (m.paths?.length ? m.paths : [m.path]);
 const clean = (p) => p.replace(/\/\*\*$/, '').replace(/\/+$/, '');
 const under = (dir, file) => dir === '' || dir === '.' || file === dir || file.startsWith(`${dir}/`);
-const key = (set) => JSON.stringify([...set].sort());
 
 // Compare a confirmed model with the current count. `scan` is { files, edges } of the same run:
 // dead paths and fixed violations need the file list and the edges, which `count` does not carry.
 export function drift(model, current, scan) {
   const files = scan?.files ?? [];
   const edgeKeys = new Set((scan?.edges ?? []).filter((e) => e.to).map((e) => JSON.stringify([e.from, e.to])));
-  const out = { uncovered: [], deadPaths: [], fixed: [], newCycles: [] };
+  const out = { uncovered: [], deadPaths: [], fixed: [], newCycles: [], newPackageCycles: [], missingSections: [] };
+  const modelSections = model.sections ?? [];
+  const curSections = current.sections ?? [];
+  const roots = [...new Set([...modelSections.map((s) => s.root), ...curSections.map((s) => s.root)])];
   const listed = [];
-  for (const s of model.sections ?? []) {
+  const listedPackages = [];
+  const rootOf = (f) => roots.filter((r) => under(r, f)).sort((a, b) => b.length - a.length)[0] ?? f;
+
+  for (const root of roots) {
+    const s = modelSections.find((x) => x.root === root);
+    const cur = curSections.find((x) => x.root === root);
+    if (!s) {
+      for (const m of cur.modules ?? []) out.uncovered.push({ section: root, path: m.path });
+      continue;
+    }
+    if (!cur) out.missingSections.push(root);
     const known = new Set((s.modules ?? []).flatMap(modPaths).map(clean));
-    const cur = (current.sections ?? []).find((c) => c.root === s.root);
     for (const m of cur?.modules ?? []) {
-      if (!modPaths(m).some((p) => known.has(clean(p)))) out.uncovered.push({ section: s.root, path: m.path });
+      if (!modPaths(m).some((p) => known.has(clean(p)))) out.uncovered.push({ section: root, path: m.path });
     }
     const dead = (name, path) => {
       if (!files.some((f) => under(clean(path), f))) out.deadPaths.push({ ruleOrLayer: name, path });
@@ -30,11 +41,27 @@ export function drift(model, current, scan) {
       if (r.kind === 'cycle') {
         const owner = (f) => moduleOf(f, s.modules ?? [])?.path ?? f;
         listed.push(new Set((r.violations ?? []).flatMap((v) => [owner(v.from), owner(v.to)])));
+        listedPackages.push(new Set((r.violations ?? []).flatMap((v) => [rootOf(v.from), rootOf(v.to)])));
       }
     }
   }
-  const covered = (cycle) => listed.some((set) => cycle.every((p) => set.has(p)));
-  const all = [...(current.sections ?? []).flatMap((c) => c.cycles ?? []), ...(current.cycles ?? [])];
-  out.newCycles = all.map((c) => [...c].sort()).filter((c) => !covered(c));
+
+  // One key per model module: a current module path maps to the model module that owns it.
+  const canon = (mods, p) => {
+    const hit = (mods ?? []).find((m) => modPaths(m).some((q) => clean(q) === clean(p))) ?? moduleOf(`${clean(p)}/x`, mods ?? []);
+    return hit ? hit.path : p;
+  };
+  const covered = (sets, cycle) => sets.some((set) => cycle.every((p) => set.has(p)));
+  for (const cur of curSections) {
+    const s = modelSections.find((x) => x.root === cur.root);
+    for (const c of cur.cycles ?? []) {
+      const keys = [...new Set(c.map((p) => canon(s?.modules, p)))].sort();
+      if (!covered(listed, keys)) out.newCycles.push(keys);
+    }
+  }
+  for (const c of current.cycles ?? []) {
+    const keys = [...c].sort();
+    if (!covered(listedPackages, keys)) out.newPackageCycles.push(keys);
+  }
   return out;
 }

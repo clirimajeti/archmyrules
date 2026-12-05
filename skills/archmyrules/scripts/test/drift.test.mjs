@@ -28,7 +28,7 @@ const scan = () => ({
   files: ['src/api/r.ts', 'src/orders/a.ts', 'src/billing/x.ts', 'src/pay/p.ts'],
   edges: [{ from: 'src/orders/a.ts', to: 'src/billing/x.ts', line: 99 }, { from: 'src/billing/x.ts', to: 'src/orders/a.ts', line: 98 }],
 });
-const empty = { uncovered: [], deadPaths: [], fixed: [], newCycles: [] };
+const empty = { uncovered: [], deadPaths: [], fixed: [], newCycles: [], newPackageCycles: [], missingSections: [] };
 
 test('no drift gives four empty lists', () => {
   assert.deepEqual(drift(model(), current(), scan()), empty);
@@ -61,8 +61,32 @@ test('fixed: violation edge gone, line ignored', () => {
 test('newCycles: cycle not listed in a cycle rule', () => {
   const c = current();
   c.sections[0].cycles.push(['src/orders', 'src/search']);
-  c.cycles = [['.', 'other']];
-  assert.deepEqual(drift(model(), c, scan()).newCycles, [['src/orders', 'src/search'], ['.', 'other']]);
+  assert.deepEqual(drift(model(), c, scan()).newCycles, [['src/orders', 'src/search']]);
+});
+
+test('code-only section reports its modules uncovered; model-only section is missing', () => {
+  const c = current();
+  c.sections.push({ root: 'web', modules: [mod('ui', 'web/src/ui')], cycles: [] });
+  assert.deepEqual(drift(model(), c, scan()).uncovered, [{ section: 'web', path: 'web/src/ui' }]);
+  const m = model();
+  m.sections.push({ root: 'old', stack: 'ts', layers: [{ name: 'l', paths: ['old/src'] }], modules: [mod('o', 'old/o')], rules: [] });
+  const r = drift(m, current(), scan());
+  assert.deepEqual(r.missingSections, ['old']);
+  assert.deepEqual(r.deadPaths, [{ ruleOrLayer: 'l', path: 'old/src' }, { ruleOrLayer: 'o', path: 'old/o' }]);
+});
+
+test('cycle listed under another path of the same model module is not new', () => {
+  const c = current();
+  c.sections[0].cycles = [['src/orders', 'src/pay']];
+  assert.deepEqual(drift(model(), c, scan()).newCycles, []);
+});
+
+test('package cycles go to newPackageCycles, not newCycles', () => {
+  const c = current();
+  c.cycles = [['a', 'b']];
+  const r = drift(model(), c, scan());
+  assert.deepEqual(r.newCycles, []);
+  assert.deepEqual(r.newPackageCycles, [['a', 'b']]);
 });
 
 test('CLI: exit 2 without doc or block, report with both', () => {
