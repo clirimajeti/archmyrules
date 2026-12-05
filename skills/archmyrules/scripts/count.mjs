@@ -1,0 +1,138 @@
+import { moduleOf } from './modules.mjs';
+
+const EVIDENCE_MAX = 20;
+const pathUnder = (path, file) => path === '' || file.startsWith(`${path}/`);
+
+// Import edges between groups. Edges inside one group, unresolved and external edges are skipped.
+export function directions(edges, groupOf) {
+  const map = new Map();
+  for (const e of edges) {
+    if (!e.to || e.external) continue;
+    const from = groupOf(e.from);
+    const to = groupOf(e.to);
+    if (from == null || to == null || from === to) continue;
+    const key = JSON.stringify([from, to]);
+    if (!map.has(key)) map.set(key, { from, to, count: 0, edges: [] });
+    const d = map.get(key);
+    d.count++;
+    d.edges.push({ from: e.from, to: e.to, line: e.line });
+  }
+  return [...map.values()].sort((a, b) => (a.from + '\0' + a.to < b.from + '\0' + b.to ? -1 : 1));
+}
+
+// Shares are compared with integer math: 95 of 100 is a rule, 80 of 100 is a question.
+export function statusOf(follow, against) {
+  const total = follow + against;
+  if (follow * 100 >= 95 * total) return 'rule';
+  if (follow * 100 >= 80 * total) return 'ask';
+  return 'none';
+}
+
+const proposal = (kind, from, to, follow, against, evidence) => ({
+  kind, from, to, follow, against, share: follow / (follow + against),
+  status: statusOf(follow, against), evidence: evidence.slice(0, EVIDENCE_MAX),
+});
+
+// One proposal per layer pair, oriented along the majority direction (the earlier layer on a tie).
+export function layerProposals(dirs, layers) {
+  const find = (from, to) => dirs.find((d) => d.from === from && d.to === to);
+  const out = [];
+  for (let i = 0; i < layers.length; i++) {
+    for (let j = i + 1; j < layers.length; j++) {
+      const ab = find(layers[i].name, layers[j].name);
+      const ba = find(layers[j].name, layers[i].name);
+      const a = ab?.count ?? 0;
+      const b = ba?.count ?? 0;
+      if (a + b === 0) continue;
+      out.push(a >= b
+        ? proposal('layer', layers[i].name, layers[j].name, a, b, ba?.edges ?? [])
+        : proposal('layer', layers[j].name, layers[i].name, b, a, ab.edges));
+    }
+  }
+  return out;
+}
+
+// Modules without a public API are skipped: every import into them would count as internal.
+export function boundaryProposals(edges, modules) {
+  const tally = new Map();
+  for (const e of edges) {
+    if (!e.to || e.external) continue;
+    const target = moduleOf(e.to, modules);
+    if (!target || !target.publicApi.length || target === moduleOf(e.from, modules)) continue;
+    if (!tally.has(target)) tally.set(target, { follow: 0, against: [] });
+    const t = tally.get(target);
+    if (target.publicApi.includes(e.to)) t.follow++;
+    else t.against.push({ from: e.from, to: e.to, line: e.line });
+  }
+  return modules.filter((m) => tally.has(m)).map((m) => {
+    const t = tally.get(m);
+    return proposal('boundary', '*', m.path, t.follow, t.against.length, t.against);
+  });
+}
+
+// Strongly connected components with more than one member (Tarjan), each sorted, list sorted.
+export function moduleCycles(dirs) {
+  const next = new Map();
+  for (const d of dirs) {
+    if (!next.has(d.from)) next.set(d.from, []);
+    next.get(d.from).push(d.to);
+    if (!next.has(d.to)) next.set(d.to, []);
+  }
+  const index = new Map();
+  const low = new Map();
+  const onStack = new Set();
+  const stack = [];
+  const out = [];
+  let n = 0;
+  const visit = (v) => {
+    index.set(v, n); low.set(v, n); n++;
+    stack.push(v); onStack.add(v);
+    for (const w of next.get(v)) {
+      if (!index.has(w)) { visit(w); low.set(v, Math.min(low.get(v), low.get(w))); }
+      else if (onStack.has(w)) low.set(v, Math.min(low.get(v), index.get(w)));
+    }
+    if (low.get(v) === index.get(v)) {
+      const comp = [];
+      for (let w; w !== v;) { w = stack.pop(); onStack.delete(w); comp.push(w); }
+      if (comp.length > 1) out.push(comp.sort());
+    }
+  };
+  for (const v of [...next.keys()].sort()) if (!index.has(v)) visit(v);
+  return out.sort((a, b) => (a.join('\0') < b.join('\0') ? -1 : 1));
+}
+
+// Longest matching layer folder wins (layer folders can nest).
+export function layerOf(file, layers) {
+  let best = null;
+  let len = -1;
+  for (const l of layers) for (const p of l.paths) if (pathUnder(p, file) && p.length > len) { best = l.name; len = p.length; }
+  return best;
+}
+
+// One section per package. Cross-package edges only feed packageDirections.
+export function countSections(scan, packages, files, { findModules, findLayers }) {
+  const pkgOf = (f) => packages.filter((p) => pathUnder(p.path, f)).sort((a, b) => b.path.length - a.path.length)[0];
+  const sections = packages.map((pkg) => {
+    const mine = files.filter((f) => pkgOf(f) === pkg);
+    const edges = scan.edges.filter((e) => pkgOf(e.from) === pkg && (!e.to || pkgOf(e.to) === pkg));
+    const found = findModules(pkg, mine);
+    const layers = findLayers(pkg, mine);
+    const moduleDirs = directions(edges, (f) => moduleOf(f, found.modules)?.path ?? null);
+    const proposals = [
+      ...layerProposals(directions(edges, (f) => layerOf(f, layers)), layers),
+      ...boundaryProposals(edges, found.modules),
+    ];
+    const packageDirections = directions(scan.edges.filter((e) => pkgOf(e.from) === pkg), (f) => pkgOf(f)?.path ?? null)
+      .map(({ from, to, count }) => ({ from, to, count }));
+    return {
+      root: pkg.path, stack: pkg.stack, packages: [{ name: pkg.name, path: pkg.path }],
+      modules: found.modules, guessed: found.guessed, layers, proposals,
+      cycles: moduleCycles(moduleDirs),
+      unresolved: edges.filter((e) => !e.to && !e.external).length,
+      noPublicApi: found.modules.filter((m) => !m.publicApi.length).map((m) => m.path),
+      packageDirections,
+    };
+  });
+  const cycles = moduleCycles(sections.flatMap((s) => s.packageDirections));
+  return { sections, cycles };
+}

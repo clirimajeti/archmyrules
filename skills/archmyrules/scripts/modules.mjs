@@ -229,12 +229,16 @@ export function findModules(pkg, files) {
   return { modules: [], root: null, guessed: true };
 }
 
+// The module whose folder holds the file; the longest matching folder wins.
+export function moduleOf(file, modules) {
+  const len = (m) => Math.max(0, ...(m.paths ?? [m.path]).filter((p) => under(p, file)).map((p) => p.length + 1));
+  return modules.filter((m) => len(m)).sort((a, b) => len(b) - len(a))[0];
+}
+
 export function isInternalImport(edge, modules) {
   if (!edge.to) return false;
-  const len = (m, f) => Math.max(0, ...(m.paths ?? [m.path]).filter((p) => under(p, f)).map((p) => p.length + 1));
-  const owner = (f) => modules.filter((m) => len(m, f)).sort((a, b) => len(b, f) - len(a, f))[0];
-  const target = owner(edge.to);
-  if (!target || target === owner(edge.from)) return false;
+  const target = moduleOf(edge.to, modules);
+  if (!target || target === moduleOf(edge.from, modules)) return false;
   return !target.publicApi.includes(edge.to);
 }
 
