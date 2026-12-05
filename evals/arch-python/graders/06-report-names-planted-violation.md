@@ -3,5 +3,5 @@ type: llm
 focus: last_message
 weight: 1
 ---
-PASS if the final report names the one import that breaks the layers: app/orders/application/cancel.py importing the web layer (the DTO), as the single violation of "web calls application, not the other way".
+PASS if the final report names the one import that breaks the layers: app/orders/web/lookup.py importing the infrastructure layer directly (skipping application), as the single violation of the skip rule web-no-skip-infrastructure.
 FAIL if it names a different file, or says there are no violations.

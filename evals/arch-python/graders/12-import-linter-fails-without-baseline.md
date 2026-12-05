@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: 'BROKEN[\s\S]{0,600}app\.orders\.application\.cancel\s*->\s*app\.orders\.web\.dto'
+pattern: 'BROKEN[\s\S]{0,600}app\.orders\.web\.lookup\s*->\s*app\.orders\.infrastructure\.repository'
 target: trace
 weight: 1
 ---
