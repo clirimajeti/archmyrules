@@ -48,6 +48,7 @@ Run alone, run every step.
 **Nobody to answer** means no one can reply: a headless or CI run, or a user who says they are away ("I'm not around, go with your recommendations").
 "Go ahead with your recommendations" from a user who is present is automatic mode, not this case: step 6 still asks its questions, because both modes confirm the doc.
 With nobody to answer, keep `status: draft`, build only `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules, and list everything else in the report: the 80-95% questions, guessed modules, cycles, doc conflicts, new dependencies and agent-doc edits.
+When the tool a rule needs is a new dependency, the rule waits for it: never write a home-made checker instead (a plain test or script that reads import lines), because it misses what the tool resolves and is one more thing to maintain.
 A stack whose tool would be a new dependency gets no rules in that run.
 
 ## 1. Detect
@@ -245,6 +246,7 @@ Keep it short, one part per source root:
 - the count's warnings and unresolved imports, when they could change a proposal
 
 With nobody to answer, end with the open questions as a numbered list, each with your recommended answer and its reason, so the next run with a person present can confirm the draft.
+Put every one of them in the report itself, also when a decisions file holds them too, and say that `docs/architecture.md` stays a draft until someone confirms it.
 
 ## Re-runs and drift
 
