@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { listFiles } from './paths.mjs';
 import { scanJvm } from './scan-jvm.mjs';
 import { scanTs } from './scan-ts.mjs';
@@ -42,6 +42,21 @@ function scanRepo(root) {
 
 const [cmd, dir, ...rest] = process.argv.slice(2);
 
+// --doc <file>: where the model doc lives, relative to <dir>; docs/architecture.md by default.
+// Used when the team already has a docs/architecture.md of its own. Exits 2 for a path outside <dir>.
+function docOf(root) {
+  const i = rest.indexOf('--doc');
+  if (i < 0) return { path: join(root, 'docs', 'architecture.md'), rel: 'docs/architecture.md' };
+  const arg = rest[i + 1];
+  const path = arg ? resolve(root, arg) : null;
+  const rel = path ? relative(root, path) : '';
+  if (!path || !rel || rel.startsWith('..') || isAbsolute(rel)) {
+    console.error(`archmyrules: --doc must name a file inside the project: ${arg ?? '(none)'}`);
+    process.exit(2);
+  }
+  return { path, rel: rel.split('\\').join('/') };
+}
+
 if (cmd === 'scan' || cmd === 'count') {
   if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) {
     console.error(`archmyrules: directory not found: ${dir ?? '(none)'}`);
@@ -53,8 +68,8 @@ if (cmd === 'scan' || cmd === 'count') {
     console.log(JSON.stringify(scan));
   } else {
     const files = listFiles(root, ['.java', '.kt', '.py', ...TS_EXT]);
-    const { sections, cycles } = countSections(scan, findPackages(root), files, { findModules, findLayers });
-    console.log(JSON.stringify({ sections, cycles, ...(scan.warnings ? { warnings: scan.warnings } : {}) }));
+    const counted = countSections(scan, findPackages(root), files, { findModules, findLayers }, { full: rest.includes('--full') });
+    console.log(JSON.stringify({ ...counted, ...(scan.warnings ? { warnings: scan.warnings } : {}) }));
   }
 } else if (cmd === 'drift') {
   if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) {
@@ -62,9 +77,9 @@ if (cmd === 'scan' || cmd === 'count') {
     process.exit(2);
   }
   const root = resolve(dir);
-  const docPath = join(root, 'docs', 'architecture.md');
+  const { path: docPath, rel: docRel } = docOf(root);
   if (!existsSync(docPath)) {
-    console.error('archmyrules: no docs/architecture.md to compare with');
+    console.error(`archmyrules: no ${docRel} to compare with`);
     process.exit(2);
   }
   let model;
@@ -75,7 +90,7 @@ if (cmd === 'scan' || cmd === 'count') {
     process.exit(2);
   }
   if (!model) {
-    console.error('archmyrules: docs/architecture.md has no model block');
+    console.error(`archmyrules: ${docRel} has no model block`);
     process.exit(2);
   }
   const scan = scanRepo(root);
@@ -87,7 +102,7 @@ if (cmd === 'scan' || cmd === 'count') {
     console.error(`archmyrules: directory not found: ${dir ?? '(none)'}`);
     process.exit(2);
   }
-  const docPath = join(resolve(dir), 'docs', 'architecture.md');
+  const { path: docPath, rel: docRel } = docOf(resolve(dir));
   const mi = rest.indexOf('--model');
   try {
     let model;
@@ -100,25 +115,25 @@ if (cmd === 'scan' || cmd === 'count') {
         throw new Error(`archmyrules: the model block is not valid JSON: ${e.message}`);
       }
     } else {
-      if (!existsSync(docPath)) throw new Error('archmyrules: no --model file and no docs/architecture.md to re-render');
+      if (!existsSync(docPath)) throw new Error(`archmyrules: no --model file and no ${docRel} to re-render`);
       model = readModel(readFileSync(docPath, 'utf8'));
-      if (!model) throw new Error('archmyrules: docs/architecture.md has no model block');
+      if (!model) throw new Error(`archmyrules: ${docRel} has no model block`);
     }
     if (!rest.includes('--force') && existsSync(docPath)) {
       const existing = readFileSync(docPath, 'utf8');
       if (!viewsIntact(existing)) {
-        console.error('archmyrules: docs/architecture.md has edits outside the model block; rerun with --force to replace them');
+        console.error(`archmyrules: ${docRel} has edits outside the model block; rerun with --force to replace them`);
         process.exit(3);
       }
     }
-    mkdirSync(join(resolve(dir), 'docs'), { recursive: true });
+    mkdirSync(dirname(docPath), { recursive: true });
     writeFileSync(docPath, renderDoc(model));
-    console.log(`wrote docs/architecture.md (status: ${model.status})`);
+    console.log(`wrote ${docRel} (status: ${model.status})`);
   } catch (e) {
     console.error(e.message);
     process.exit(2);
   }
 } else {
-  console.error('usage: archmyrules.mjs scan|count|draft|drift <dir> [--model <file>]');
+  console.error('usage: archmyrules.mjs scan <dir> | count <dir> [--full] | draft <dir> [--model <file>] [--doc <file>] [--force] | drift <dir> [--doc <file>]');
   process.exit(2);
 }

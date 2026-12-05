@@ -112,3 +112,64 @@ test('count CLI end to end: layers, modules, proposals, noPublicApi', () => {
   assert.deepEqual(s.packageDirections, []);
   assert.deepEqual(out.cycles, []);
 });
+
+test('full: a pair with 25 against edges lists all 25 in violations; without full, evidence stays at 20 and no violations', () => {
+  const dirs = directions([...mk('web', 'app', 100), ...mk('app', 'web', 25)], layerOf);
+  const [plain] = layerProposals(dirs, layers);
+  assert.equal(plain.evidence.length, 20);
+  assert.equal('violations' in plain, false);
+  const [full] = layerProposals(dirs, layers, { full: true });
+  assert.equal(full.evidence.length, 20);
+  assert.equal(full.violations.length, 25);
+  assert.deepEqual(full.violations[24], { from: 'app/f24.ts', to: 'web/g24.ts', line: 25 });
+});
+
+test('full: boundary proposals list every internal import', () => {
+  const modules = [
+    { name: 'billing', path: 'src/billing', paths: ['src/billing'], publicApi: ['src/billing/index.ts'] },
+    { name: 'orders', path: 'src/orders', paths: ['src/orders'], publicApi: [] },
+  ];
+  const edges = Array.from({ length: 25 }, (_, i) => ({ from: 'src/orders/a.ts', to: `src/billing/db${i}.ts`, line: i + 1 }));
+  assert.equal(boundaryProposals(edges, modules)[0].evidence.length, 20);
+  assert.equal('violations' in boundaryProposals(edges, modules)[0], false);
+  assert.equal(boundaryProposals(edges, modules, { full: true })[0].violations.length, 25);
+});
+
+test('count CLI --full: a 3-module cycle lists its edges; without --full the output has no cycleEdges', () => {
+  const root = mkdtempSync(join(tmpdir(), 'amr-full-'));
+  const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+  w('src/features/a/index.ts', "import '../b/index'\n");
+  w('src/features/b/index.ts', "import '../c/index'\n");
+  w('src/features/c/index.ts', "export {};\nimport '../a/index'\n");
+  w('src/features/d/index.ts', "import '../a/index'\n");
+  const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'archmyrules.mjs');
+  const plain = JSON.parse(execFileSync('node', [cli, 'count', root], { encoding: 'utf8' }));
+  assert.deepEqual(plain.sections[0].cycles, [['src/features/a', 'src/features/b', 'src/features/c']]);
+  assert.equal('cycleEdges' in plain.sections[0], false);
+  const full = JSON.parse(execFileSync('node', [cli, 'count', root, '--full'], { encoding: 'utf8' }));
+  const s = full.sections[0];
+  assert.deepEqual(s.cycles, plain.sections[0].cycles);
+  assert.deepEqual(s.cycleEdges, [[
+    { from: 'src/features/a/index.ts', to: 'src/features/b/index.ts', line: 1 },
+    { from: 'src/features/b/index.ts', to: 'src/features/c/index.ts', line: 1 },
+    { from: 'src/features/c/index.ts', to: 'src/features/a/index.ts', line: 2 },
+  ]]);
+  assert.deepEqual(full.cycleEdges, []);
+});
+
+test('count CLI --full: package cycles carry their cross-package edges', () => {
+  const root = mkdtempSync(join(tmpdir(), 'amr-fullpkg-'));
+  const w = (p, s) => { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), s); };
+  w('package.json', '{"workspaces":["packages/*"]}');
+  w('packages/a/package.json', '{"name":"a"}');
+  w('packages/b/package.json', '{"name":"b"}');
+  w('packages/a/src/x.ts', "import '../../b/src/y'\n");
+  w('packages/b/src/y.ts', "import '../../a/src/x'\n");
+  const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'archmyrules.mjs');
+  const out = JSON.parse(execFileSync('node', [cli, 'count', root, '--full'], { encoding: 'utf8' }));
+  assert.deepEqual(out.cycles, [['packages/a', 'packages/b']]);
+  assert.deepEqual(out.cycleEdges, [[
+    { from: 'packages/a/src/x.ts', to: 'packages/b/src/y.ts', line: 1 },
+    { from: 'packages/b/src/y.ts', to: 'packages/a/src/x.ts', line: 1 },
+  ]]);
+});

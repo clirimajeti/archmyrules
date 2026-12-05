@@ -157,3 +157,32 @@ test('hash line is ignored by readModel; round trip stays exact', () => {
   assert.match(md, /<!-- archmyrules:views sha256=[0-9a-f]{64} -->\n<!-- archmyrules:model -->/);
   assert.deepEqual(readModel(md), m);
 });
+
+test('draft and drift CLI --doc: write and read the model at another path, leave a team docs/architecture.md alone', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'am-doc-'));
+  mkdirSync(join(dir, 'docs'), { recursive: true });
+  const team = join(dir, 'docs', 'architecture.md');
+  writeFileSync(team, '# Our architecture\n\nWritten by the team.\n');
+  const f = join(dir, 'm.json');
+  writeFileSync(f, JSON.stringify(model()));
+  const out = execFileSync('node', [CLI, 'draft', dir, '--model', f, '--doc', 'docs/architecture/model.md'], { encoding: 'utf8' });
+  assert.match(out, /^wrote docs\/architecture\/model\.md \(status: draft\)\n/);
+  assert.equal(readFileSync(team, 'utf8'), '# Our architecture\n\nWritten by the team.\n');
+  const doc = join(dir, 'docs', 'architecture', 'model.md');
+  assert.deepEqual(readModel(readFileSync(doc, 'utf8')), model());
+  // re-render from the block at --doc; the guard applies to that file
+  writeFileSync(doc, readFileSync(doc, 'utf8').replace('"status": "draft"', '"status": "confirmed"'));
+  execFileSync('node', [CLI, 'draft', dir, '--doc', 'docs/architecture/model.md']);
+  assert.match(readFileSync(doc, 'utf8'), /^---\nstatus: confirmed\n---\n/);
+  writeFileSync(doc, readFileSync(doc, 'utf8') + '\nHand edit.\n');
+  assert.equal(spawnSync('node', [CLI, 'draft', dir, '--doc', 'docs/architecture/model.md'], { encoding: 'utf8' }).status, 3);
+  // drift reads the same path; the team doc has no block
+  assert.equal(spawnSync('node', [CLI, 'drift', dir], { encoding: 'utf8' }).status, 2);
+  const d = spawnSync('node', [CLI, 'drift', dir, '--doc', 'docs/architecture/model.md'], { encoding: 'utf8' });
+  assert.equal(d.status, 0, d.stderr);
+  assert.ok(Array.isArray(JSON.parse(d.stdout).uncovered));
+  // a path outside the project is refused
+  const bad = spawnSync('node', [CLI, 'draft', dir, '--model', f, '--doc', '../x.md'], { encoding: 'utf8' });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /inside the project/);
+});

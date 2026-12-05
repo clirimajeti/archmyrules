@@ -28,13 +28,15 @@ export function statusOf(follow, against) {
   return 'none';
 }
 
-const proposal = (kind, from, to, follow, against, evidence) => ({
+// With `full`, `violations` holds every edge against the proposal; `evidence` stays capped either way.
+const proposal = (kind, from, to, follow, against, evidence, full) => ({
   kind, from, to, follow, against, share: follow / (follow + against),
   status: statusOf(follow, against), evidence: evidence.slice(0, EVIDENCE_MAX),
+  ...(full ? { violations: [...evidence] } : {}),
 });
 
 // One proposal per layer pair, oriented along the majority direction (the earlier layer on a tie).
-export function layerProposals(dirs, layers) {
+export function layerProposals(dirs, layers, { full = false } = {}) {
   const find = (from, to) => dirs.find((d) => d.from === from && d.to === to);
   const out = [];
   for (let i = 0; i < layers.length; i++) {
@@ -45,15 +47,15 @@ export function layerProposals(dirs, layers) {
       const b = ba?.count ?? 0;
       if (a + b === 0) continue;
       out.push(a >= b
-        ? proposal('layer', layers[i].name, layers[j].name, a, b, ba?.edges ?? [])
-        : proposal('layer', layers[j].name, layers[i].name, b, a, ab?.edges ?? []));
+        ? proposal('layer', layers[i].name, layers[j].name, a, b, ba?.edges ?? [], full)
+        : proposal('layer', layers[j].name, layers[i].name, b, a, ab?.edges ?? [], full));
     }
   }
   return out;
 }
 
 // Modules without a public API are skipped: every import into them would count as internal.
-export function boundaryProposals(edges, modules) {
+export function boundaryProposals(edges, modules, { full = false } = {}) {
   const tally = new Map();
   for (const e of edges) {
     if (!e.to || e.external) continue;
@@ -66,7 +68,7 @@ export function boundaryProposals(edges, modules) {
   }
   return modules.filter((m) => tally.has(m)).map((m) => {
     const t = tally.get(m);
-    return proposal('boundary', '*', m.path, t.follow, t.against.length, t.against);
+    return proposal('boundary', '*', m.path, t.follow, t.against.length, t.against, full);
   });
 }
 
@@ -101,6 +103,11 @@ export function moduleCycles(dirs) {
   return out.sort((a, b) => (a.join('\0') < b.join('\0') ? -1 : 1));
 }
 
+// The import edges between the members of each cycle, in the order of `dirs` (sorted by from, to).
+export function cycleEdges(cycles, dirs) {
+  return cycles.map((c) => dirs.filter((d) => c.includes(d.from) && c.includes(d.to)).flatMap((d) => d.edges));
+}
+
 // Longest matching layer folder wins (layer folders can nest).
 export function layerOf(file, layers) {
   let best = null;
@@ -110,8 +117,9 @@ export function layerOf(file, layers) {
 }
 
 // One section per package. Cross-package edges only feed packageDirections.
-export function countSections(scan, packages, files, { findModules, findLayers }) {
+export function countSections(scan, packages, files, { findModules, findLayers }, { full = false } = {}) {
   const pkgOf = (f) => packages.filter((p) => pathUnder(p.path, f)).sort((a, b) => b.path.length - a.path.length)[0];
+  const allPkgDirs = [];
   const sections = packages.map((pkg) => {
     const mine = files.filter((f) => pkgOf(f) === pkg);
     const edges = scan.edges.filter((e) => pkgOf(e.from) === pkg && (!e.to || pkgOf(e.to) === pkg));
@@ -119,20 +127,23 @@ export function countSections(scan, packages, files, { findModules, findLayers }
     const layers = findLayers(pkg, mine);
     const moduleDirs = directions(edges, (f) => moduleOf(f, found.modules)?.path ?? null);
     const proposals = [
-      ...layerProposals(directions(edges, (f) => layerOf(f, layers)), layers),
-      ...boundaryProposals(edges, found.modules),
+      ...layerProposals(directions(edges, (f) => layerOf(f, layers)), layers, { full }),
+      ...boundaryProposals(edges, found.modules, { full }),
     ];
-    const packageDirections = directions(scan.edges.filter((e) => pkgOf(e.from) === pkg), (f) => pkgOf(f)?.path ?? null)
-      .map(({ from, to, count }) => ({ from, to, count }));
+    const pkgDirs = directions(scan.edges.filter((e) => pkgOf(e.from) === pkg), (f) => pkgOf(f)?.path ?? null);
+    allPkgDirs.push(...pkgDirs);
+    const packageDirections = pkgDirs.map(({ from, to, count }) => ({ from, to, count }));
+    const cycles = moduleCycles(moduleDirs);
     return {
       root: pkg.path, stack: pkg.stack, packages: [{ name: pkg.name, path: pkg.path }],
       modules: found.modules, guessed: found.guessed, layers, proposals,
-      cycles: moduleCycles(moduleDirs),
+      cycles,
+      ...(full ? { cycleEdges: cycleEdges(cycles, moduleDirs) } : {}),
       unresolved: edges.filter((e) => !e.to && !e.external).length,
       noPublicApi: found.modules.filter((m) => !m.publicApi.length).map((m) => m.path),
       packageDirections,
     };
   });
   const cycles = moduleCycles(sections.flatMap((s) => s.packageDirections));
-  return { sections, cycles };
+  return { sections, cycles, ...(full ? { cycleEdges: cycleEdges(cycles, allPkgDirs) } : {}) };
 }
