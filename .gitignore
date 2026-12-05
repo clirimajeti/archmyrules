@@ -5,3 +5,4 @@ evals/results/
 notes/
 .lavish/
 .superpowers/
+!skills/archmyrules/scripts/test/fixtures/**/node_modules/
