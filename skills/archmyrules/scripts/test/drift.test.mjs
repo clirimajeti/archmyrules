@@ -1,0 +1,85 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { drift } from '../drift.mjs';
+
+const mod = (name, path, extra = {}) => ({ name, path, publicApi: [], ...extra });
+const model = () => ({
+  archmyrules: 1, status: 'confirmed',
+  sections: [{
+    root: '.', stack: 'ts', packages: [{ name: 'app', path: '.' }],
+    layers: [{ name: 'api', paths: ['src/api'], mayDependOn: [] }],
+    modules: [mod('orders', 'src/orders'), mod('billing', 'src/billing', { paths: ['src/billing', 'src/pay'] })],
+    rules: [
+      { id: 'no-internals', kind: 'boundary', violations: [{ from: 'src/orders/a.ts', to: 'src/billing/x.ts', line: 3 }] },
+      { id: 'cyc', kind: 'cycle', violations: [{ from: 'src/orders/a.ts', to: 'src/billing/x.ts', line: 1 }, { from: 'src/billing/x.ts', to: 'src/orders/a.ts', line: 2 }] },
+    ],
+  }],
+});
+const current = () => ({
+  sections: [{ root: '.', modules: [mod('orders', 'src/orders'), mod('billing', 'src/pay', { paths: ['src/pay', 'src/billing'] })], cycles: [['src/billing', 'src/orders']] }],
+  cycles: [],
+});
+const scan = () => ({
+  files: ['src/api/r.ts', 'src/orders/a.ts', 'src/billing/x.ts', 'src/pay/p.ts'],
+  edges: [{ from: 'src/orders/a.ts', to: 'src/billing/x.ts', line: 99 }, { from: 'src/billing/x.ts', to: 'src/orders/a.ts', line: 98 }],
+});
+const empty = { uncovered: [], deadPaths: [], fixed: [], newCycles: [] };
+
+test('no drift gives four empty lists', () => {
+  assert.deepEqual(drift(model(), current(), scan()), empty);
+});
+
+test('uncovered: current module in no model module', () => {
+  const c = current();
+  c.sections[0].modules.push(mod('search', 'src/search'));
+  assert.deepEqual(drift(model(), c, scan()), { ...empty, uncovered: [{ section: '.', path: 'src/search' }] });
+});
+
+test('deadPaths: layer and module paths with no file', () => {
+  const s = scan();
+  s.files = s.files.filter((f) => !f.startsWith('src/api/') && !f.startsWith('src/pay/'));
+  const r = drift(model(), current(), s);
+  assert.deepEqual(r.deadPaths, [{ ruleOrLayer: 'api', path: 'src/api' }, { ruleOrLayer: 'billing', path: 'src/pay' }]);
+});
+
+test('fixed: violation edge gone, line ignored', () => {
+  assert.deepEqual(drift(model(), current(), scan()).fixed, []);
+  const s = scan();
+  s.edges = [];
+  assert.deepEqual(drift(model(), current(), s).fixed, [
+    { ruleId: 'no-internals', from: 'src/orders/a.ts', to: 'src/billing/x.ts' },
+    { ruleId: 'cyc', from: 'src/orders/a.ts', to: 'src/billing/x.ts' },
+    { ruleId: 'cyc', from: 'src/billing/x.ts', to: 'src/orders/a.ts' },
+  ]);
+});
+
+test('newCycles: cycle not listed in a cycle rule', () => {
+  const c = current();
+  c.sections[0].cycles.push(['src/orders', 'src/search']);
+  c.cycles = [['.', 'other']];
+  assert.deepEqual(drift(model(), c, scan()).newCycles, [['src/orders', 'src/search'], ['.', 'other']]);
+});
+
+test('CLI: exit 2 without doc or block, report with both', () => {
+  const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'archmyrules.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'drift-'));
+  let r = spawnSync('node', [cli, 'drift', dir], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  mkdirSync(join(dir, 'docs'));
+  writeFileSync(join(dir, 'docs', 'architecture.md'), '# nothing\n');
+  r = spawnSync('node', [cli, 'drift', dir], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /no model block/);
+  mkdirSync(join(dir, 'src', 'a'), { recursive: true });
+  writeFileSync(join(dir, 'src', 'a', 'x.ts'), 'export const x = 1;\n');
+  const m = { archmyrules: 1, status: 'confirmed', sections: [{ root: '.', stack: 'ts', packages: [], layers: [{ name: 'gone', paths: ['src/gone'] }], modules: [], rules: [] }] };
+  writeFileSync(join(dir, 'docs', 'architecture.md'), `<!-- archmyrules:model -->\n\`\`\`json\n${JSON.stringify(m)}\n\`\`\`\n<!-- /archmyrules:model -->\n`);
+  const out = JSON.parse(execFileSync('node', [cli, 'drift', dir], { encoding: 'utf8' }));
+  assert.deepEqual(out.deadPaths, [{ ruleOrLayer: 'gone', path: 'src/gone' }]);
+  assert.equal(out.fixed.length, 0);
+});

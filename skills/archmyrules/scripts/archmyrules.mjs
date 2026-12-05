@@ -8,6 +8,7 @@ import { scanPython } from './scan-python.mjs';
 import { findLayers, findModules, findPackages } from './modules.mjs';
 import { countSections } from './count.mjs';
 import { readModel, renderDoc, viewsIntact } from './model.mjs';
+import { drift } from './drift.mjs';
 
 const TS_EXT = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte'];
 
@@ -55,6 +56,32 @@ if (cmd === 'scan' || cmd === 'count') {
     const { sections, cycles } = countSections(scan, findPackages(root), files, { findModules, findLayers });
     console.log(JSON.stringify({ sections, cycles, ...(scan.warnings ? { warnings: scan.warnings } : {}) }));
   }
+} else if (cmd === 'drift') {
+  if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) {
+    console.error(`archmyrules: directory not found: ${dir ?? '(none)'}`);
+    process.exit(2);
+  }
+  const root = resolve(dir);
+  const docPath = join(root, 'docs', 'architecture.md');
+  if (!existsSync(docPath)) {
+    console.error('archmyrules: no docs/architecture.md to compare with');
+    process.exit(2);
+  }
+  let model;
+  try {
+    model = readModel(readFileSync(docPath, 'utf8'));
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
+  if (!model) {
+    console.error('archmyrules: docs/architecture.md has no model block');
+    process.exit(2);
+  }
+  const scan = scanRepo(root);
+  const files = listFiles(root, ['.java', '.kt', '.py', ...TS_EXT]);
+  const current = countSections(scan, findPackages(root), files, { findModules, findLayers });
+  console.log(JSON.stringify(drift(model, current, { files, edges: scan.edges })));
 } else if (cmd === 'draft') {
   if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) {
     console.error(`archmyrules: directory not found: ${dir ?? '(none)'}`);
@@ -92,6 +119,6 @@ if (cmd === 'scan' || cmd === 'count') {
     process.exit(2);
   }
 } else {
-  console.error('usage: archmyrules.mjs scan|count|draft <dir> [--model <file>]');
+  console.error('usage: archmyrules.mjs scan|count|draft|drift <dir> [--model <file>]');
   process.exit(2);
 }
