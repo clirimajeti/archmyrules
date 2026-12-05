@@ -42,10 +42,15 @@ function expandGlob(root, pattern) {
   return [...new Set(out)];
 }
 
+const MANIFESTS = ['package.json', 'build.gradle', 'build.gradle.kts', 'pom.xml', 'pyproject.toml'];
+
+// Workspace matches must be real packages (have a manifest) and must not sit inside another match.
 function expandAll(root, patterns) {
   const neg = patterns.filter((p) => p.startsWith('!')).map((p) => p.slice(1));
   const hidden = new Set(neg.flatMap((p) => expandGlob(root, p)));
-  return patterns.filter((p) => !p.startsWith('!')).flatMap((p) => expandGlob(root, p)).filter((d) => !hidden.has(d));
+  const hits = [...new Set(patterns.filter((p) => !p.startsWith('!')).flatMap((p) => expandGlob(root, p)))]
+    .filter((d) => !hidden.has(d) && MANIFESTS.some((m) => isFile(join(root, d, m))));
+  return hits.filter((d) => !hits.some((o) => o !== d && d.startsWith(`${o}/`)));
 }
 
 // pnpm-workspace.yaml without a YAML library: the simple "packages:" list of strings.
@@ -71,7 +76,7 @@ function pnpmPackages(text) {
 function gradleIncludes(text) {
   const out = [];
   const body = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-  for (const m of body.matchAll(/\binclude\s*(?:\(([\s\S]*?)\)|([^\n]*))/g)) {
+  for (const m of body.matchAll(/(?<![\w.])include(?![\w])\s*(?:\(([\s\S]*?)\)|([^\n]*))/g)) {
     for (const s of (m[1] ?? m[2]).matchAll(/(['"])(.*?)\1/g)) out.push(s[2]);
   }
   return out;
@@ -125,7 +130,8 @@ export function findPackages(root) {
   if (gradle) {
     for (const inc of gradleIncludes(gradle)) {
       const name = inc.replace(/^:/, '');
-      if (name) add(name.split(':').join('/'), name, 'jvm');
+      const path = name.split(':').join('/');
+      if (name && isDir(join(root, path))) add(path, name, 'jvm');
     }
   }
 
@@ -156,8 +162,8 @@ const childDirs = (files, base) => {
   return [...names].sort();
 };
 
-// Longest directory that holds every JVM source file of a source set: the base package.
-function jvmBase(files) {
+// Per JVM source root (java, kotlin, ...): the longest directory that holds all its files, the base package.
+function jvmBases(files) {
   const roots = new Map();
   for (const f of files) {
     const m = f.match(/^(.*?\/)?src\/(?!test)[^/]+\/(?:java|kotlin)\//) ?? f.match(/^(.*?\/)?src\/(?:java|kotlin)\//);
@@ -166,16 +172,18 @@ function jvmBase(files) {
       roots.set(key, [...(roots.get(key) ?? []), f]);
     }
   }
-  const main = [...roots.entries()].sort((a, b) => b[1].length - a[1].length)[0];
-  if (!main) return null;
-  const [srcRoot, list] = main;
-  let base = srcRoot;
-  for (;;) {
-    const kids = childDirs(list, base);
-    const direct = list.some((f) => f.slice(base.length + 1).indexOf('/') < 0);
-    if (kids.length === 1 && !direct) base = `${base}/${kids[0]}`;
-    else return base;
+  const out = [];
+  for (const [srcRoot, list] of [...roots.entries()].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1))) {
+    let base = srcRoot;
+    for (;;) {
+      const kids = childDirs(list, base);
+      const direct = list.some((f) => f.slice(base.length + 1).indexOf('/') < 0);
+      if (kids.length === 1 && !direct) base = `${base}/${kids[0]}`;
+      else break;
+    }
+    out.push(base);
   }
+  return out;
 }
 
 export function publicApi(module, stack, files) {
@@ -192,28 +200,39 @@ export function publicApi(module, stack, files) {
 
 export function findModules(pkg, files) {
   const own = files.map(toPosix).filter((f) => under(pkg.path, f)).sort();
-  const make = (rootPath, names) => names.map((name) => {
-    const path = join_(rootPath, name);
-    return { name, path, publicApi: publicApi({ path }, pkg.stack, own) };
-  });
-  const roots = FEATURE_ROOTS.map((r) => join_(pkg.path, r));
-  const base = pkg.stack === 'jvm' ? jvmBase(own) : null;
-  if (base) roots.push(base);
-  for (const r of roots) {
-    const names = childDirs(own, r);
-    if (names.length) return { modules: make(r, names), root: r, guessed: false };
+  // Modules with the same name across several roots (java and kotlin trees) merge into one.
+  const make = (roots) => {
+    const byName = new Map();
+    for (const r of roots) for (const name of childDirs(own, r)) byName.set(name, [...(byName.get(name) ?? []), join_(r, name)]);
+    return [...byName.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([name, paths]) => ({
+      name, path: paths[0], paths, publicApi: paths.flatMap((path) => publicApi({ path }, pkg.stack, own)),
+    }));
+  };
+  const candidates = FEATURE_ROOTS.map((r) => [join_(pkg.path, r)]);
+  if (pkg.stack === 'jvm') candidates.push(jvmBases(own));
+  for (const roots of candidates) {
+    const modules = make(roots);
+    if (modules.length) return { modules, root: roots.find((r) => childDirs(own, r).length), guessed: false };
   }
   const src = join_(pkg.path, 'src');
-  for (const r of own.some((f) => under(src, f)) ? [src, pkg.path] : [pkg.path]) {
-    const names = childDirs(own, r);
-    if (names.length) return { modules: make(r, names), root: r, guessed: true };
+  for (let r of own.some((f) => under(src, f)) ? [src, pkg.path] : [pkg.path]) {
+    // A lone folder (src/mypkg/...) is a wrapper: look inside it.
+    for (;;) {
+      const kids = childDirs(own, r);
+      const direct = own.some((f) => under(r, f) && f.slice(r === '' ? 0 : r.length + 1).indexOf('/') < 0);
+      if (kids.length === 1 && !direct && childDirs(own, join_(r, kids[0])).length) r = join_(r, kids[0]);
+      else break;
+    }
+    const modules = make([r]);
+    if (modules.length) return { modules, root: r, guessed: true };
   }
   return { modules: [], root: null, guessed: true };
 }
 
 export function isInternalImport(edge, modules) {
   if (!edge.to) return false;
-  const owner = (f) => modules.filter((m) => under(m.path, f)).sort((a, b) => b.path.length - a.path.length)[0];
+  const len = (m, f) => Math.max(0, ...(m.paths ?? [m.path]).filter((p) => under(p, f)).map((p) => p.length + 1));
+  const owner = (f) => modules.filter((m) => len(m, f)).sort((a, b) => len(b, f) - len(a, f))[0];
   const target = owner(edge.to);
   if (!target || target === owner(edge.from)) return false;
   return !target.publicApi.includes(edge.to);

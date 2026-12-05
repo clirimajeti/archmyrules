@@ -37,7 +37,7 @@ test('package.json workspaces, nx project.json, maven modules, gradle groovy inc
     'package.json': '{"workspaces":["apps/*"]}', 'apps/x/package.json': '{}',
     'nx.json': '{}', 'libs/l/project.json': '{"name":"lib-l"}',
     'pom.xml': '<project><modules><module>core</module><module>web</module></modules></project>', 'core/pom.xml': '<project/>',
-    'settings.gradle': "include 'g1', ':g2:sub'\n",
+    'settings.gradle': "include 'g1', ':g2:sub'\n", 'g1/build.gradle': '', 'g2/sub/build.gradle': '',
   });
   const got = Object.fromEntries(findPackages(root).map((p) => [p.path, `${p.name}|${p.stack}`]));
   assert.equal(got['apps/x'], 'x|ts');
@@ -117,4 +117,44 @@ test('layers from folder names', () => {
     { name: 'web', paths: ['src/orders/web'] },
     { name: 'infrastructure', paths: ['src/orders/repository'] },
   ]);
+});
+
+test('gradle includeBuild and includeFlat are not subprojects; missing dirs are dropped', () => {
+  const root = tmp({
+    'settings.gradle.kts': 'pluginManagement { includeBuild("build-logic") }\nincludeFlat("flat")\ninclude("app", "ghost")\n',
+    'build-logic/x.kts': '', 'app/A.kt': '',
+  });
+  assert.deepEqual(findPackages(root).map((p) => p.path), ['app']);
+});
+
+test('packages/** only yields dirs with a manifest and drops nested ones', () => {
+  const root = tmp({
+    'pnpm-workspace.yaml': 'packages:\n  - "packages/**"\n',
+    'packages/a/package.json': '{}', 'packages/a/src/x.ts': '', 'packages/a/nested/package.json': '{}', 'packages/b/package.json': '{}',
+  });
+  assert.deepEqual(findPackages(root).map((p) => p.path), ['packages/a', 'packages/b']);
+});
+
+test('mixed java and kotlin trees merge into one module with both paths', () => {
+  const files = [
+    'src/main/java/com/a/orders/O.java', 'src/main/java/com/a/orders/api/OApi.java', 'src/main/java/com/a/billing/B.java',
+    'src/main/kotlin/com/a/orders/K.kt', 'src/main/kotlin/com/a/shipping/S.kt',
+  ];
+  const r = findModules({ name: 'p', path: '', stack: 'jvm' }, files);
+  assert.deepEqual(r.modules.map((m) => m.name), ['billing', 'orders', 'shipping']);
+  const o = r.modules.find((m) => m.name === 'orders');
+  assert.deepEqual(o.paths, ['src/main/java/com/a/orders', 'src/main/kotlin/com/a/orders']);
+  assert.equal(o.path, o.paths[0]);
+  assert.deepEqual(o.publicApi, ['src/main/java/com/a/orders/api/OApi.java', 'src/main/kotlin/com/a/orders/K.kt']);
+  const e = (from, to) => ({ from, to, spec: '', line: 1, kind: 'import', external: false });
+  assert.equal(isInternalImport(e('src/main/kotlin/com/a/shipping/S.kt', 'src/main/java/com/a/orders/O.java'), r.modules), true);
+  assert.equal(isInternalImport(e('src/main/java/com/a/billing/B.java', 'src/main/kotlin/com/a/orders/K.kt'), r.modules), false);
+});
+
+test('guessed fallback descends a lone wrapper folder (src/mypkg/...)', () => {
+  const files = ['src/mypkg/orders/__init__.py', 'src/mypkg/billing/__init__.py'];
+  const r = findModules({ name: 'p', path: '', stack: 'python' }, files);
+  assert.equal(r.root, 'src/mypkg');
+  assert.equal(r.guessed, true);
+  assert.deepEqual(r.modules.map((m) => m.name), ['billing', 'orders']);
 });
