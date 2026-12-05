@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '''boundaries/elements'':\s*\[\{ type: ''feature'', pattern: ''src/features/\*'', capture: \[''name''\] \}'
+pattern: '(?=[\s\S]*type:\s*[''"]feature[''"])(?=[\s\S]*pattern:\s*[''"]src/features/\*[''"])'
 target: { source: file, path: shop-ts/eslint.config.js }
 weight: 1
 ---
