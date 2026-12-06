@@ -222,6 +222,7 @@ Docs: https://github.com/import-js/eslint-plugin-import/blob/main/docs/rules/no-
 ESLint's core rule, for a project with ESLint and no architecture tool; no new dependency.
 Use `@typescript-eslint/no-restricted-imports` instead when the project's config already sets it, or when typescript-eslint is installed and the doc allows type-only imports (its `allowTypeImports`); turn the core rule off in the same object, as typescript-eslint asks.
 - **Where**: a new config object at the end of `eslint.config.*`, one object per source layer or module, its `files` the importing side and one `patterns` entry per rule.
+  Write the object inline in `eslint.config.*`, never in a helper module or a function with parameters, also when the user wants to reuse the rule: each project gets its own rule from its own model, so another app reuses it by running archmyrules there; say so in the report.
   ESLint keeps only the last setting of a rule for a file, so when the team already sets the rule for those files, copy their paths and patterns into the new object first and unchanged, and say so in the report.
 
   ```js
