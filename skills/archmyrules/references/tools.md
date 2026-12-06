@@ -26,7 +26,7 @@ The tool the project already runs first, then the workspace tool, then the impor
 | Stack | Existing tool found | Only the linter found (no new dependency) | None found (a new dependency, needs the user's yes) |
 |---|---|---|---|
 | TS/JS monorepo with Nx | Nx `@nx/enforce-module-boundaries` for rules between projects | - | - |
-| TS/JS | dependency-cruiser, eslint-plugin-boundaries or `import/no-restricted-paths` | ESLint [`no-restricted-imports`](#eslint-no-restricted-imports) | eslint-plugin-boundaries when ESLint 9.24 or later is set up, else dependency-cruiser |
+| TS/JS | dependency-cruiser, eslint-plugin-boundaries or `import/no-restricted-paths` | ESLint [`no-restricted-imports`](#eslint-no-restricted-imports); oxlint [`no-restricted-imports`](#oxlint-no-restricted-imports) when the project lints with oxlint and not ESLint | eslint-plugin-boundaries when ESLint 9.24 or later is set up, else dependency-cruiser |
 | Python | import-linter | - | import-linter, in the dev group of `pyproject.toml` |
 | Kotlin only | Konsist or ArchUnit | - | Konsist, `testImplementation` |
 | Java or mixed JVM | ArchUnit or Konsist | - | ArchUnit `archunit-junit5`, `testImplementation` |
@@ -34,6 +34,7 @@ The tool the project already runs first, then the workspace tool, then the impor
 - A linter's import ban is no new dependency, so it comes before a new tool.
   It matches the import text, not the file the import resolves to, so it takes a rule only when step 9 (Verify) finds exactly the rule's violations in the model; when it finds more or fewer, the rule goes to the new tool instead.
   Cycles never go to it.
+  When the team already sets the same rule for some of those files, the new setting replaces theirs there, so it carries their options too; check it as the section says: every message of the rule that is not yours stays the same.
   The report names the new tool as the alternative, with what it adds (resolved paths, cycles), so the user can still pick it.
 
 - Nx tags work between Nx projects only; layers and modules inside one project go to the TS/JS row.
@@ -54,7 +55,7 @@ When the model lives in another file because the team owns `docs/architecture.md
 ## Loop entries and protect
 
 Each section below ends with the `loop.json` linter entry and the `protect` paths that codemyrules installs (SKILL.md step 12).
-- `format`: `eslint`, `dependency-cruiser`, `import-linter` or `junit`.
+- `format`: `eslint`, `oxlint`, `dependency-cruiser`, `import-linter` or `junit`.
 - `tier`: `fast` after every edit, `full` at the end of the turn.
   A tool goes in the fast tier only as an installed binary whose run on one file takes under about 1 second; time it once.
 - `scope: "project"`: for tools that check the whole project and take no file list (import-linter, JVM tests).
@@ -245,12 +246,44 @@ Use `@typescript-eslint/no-restricted-imports` instead when the project's config
 - **Verify**: run ESLint on the `files` of each object and count the rule's messages per rule message.
   More hits than violations means the pattern is too wide (a package or folder with the same name); fewer means an alias or a path form it misses.
   Narrow or widen the `regex`; when no pattern gives exactly the violations, the rule goes to the new tool ("Which tool").
+  Run the rule on the same files before and after your change: every message of it that is not yours must stay the same, or the new setting dropped the team's options.
 - **Baseline**: ESLint bulk suppressions with `--suppress-rule no-restricted-imports` (9.24 or later).
   The suppression is per rule and file, not per pattern, so a team setting of the same rule in the same files has its open errors suppressed too: list them first, as "ESLint bulk suppressions" says.
 - **Loop**, **protect**: as for eslint-plugin-boundaries.
 - Cycles: not covered.
 
 Docs: https://eslint.org/docs/latest/rules/no-restricted-imports, https://typescript-eslint.io/rules/no-restricted-imports/
+
+## oxlint `no-restricted-imports`
+
+oxlint's port of the ESLint rule, for a project that lints with oxlint and not ESLint; no new dependency.
+Checked with oxlint 1.93.0: `overrides` scope it by `files`, and `patterns` take `regex` and `message` as in ESLint.
+- **Where**: an `overrides` entry in the oxlint config of the package that holds the files (`.oxlintrc.json`, `.oxlintrc.jsonc` or `oxlint.config.ts`, the nearest one wins), inline, after the team's entries.
+
+  ```json
+  { "overrides": [{
+    "files": ["lib/**"],
+    "rules": { "no-restricted-imports": ["error", {
+      "paths": ["...the team's paths for these files, unchanged"],
+      "patterns": [{ "regex": "^@/app/", "message": "lib must not import app, app holds the routes and lib is shared (docs/architecture.md#rule-lib-no-app). Move the code into lib." }]
+    }] }
+  }] }
+  ```
+
+  A later entry replaces the rule's options for its files, as in ESLint: copy every `paths` and `patterns` entry the team's config gives those files, from the root config, the shared presets it extends and the package's own overrides.
+  Where the team's options differ between the files (an override with `excludeFiles`, for tests), write one entry per group.
+  Matching works on the import text, with the same limits as ESLint's rule.
+- **Verify**: `node_modules/.bin/oxlint --format json <files>` from the package folder; count the diagnostics whose `code` is `eslint(no-restricted-imports)` and whose message is yours.
+  Every other message of the rule must stay the same before and after.
+- **Baseline**: oxlint has no bulk suppressions.
+  Add one more `overrides` entry after the rule's, its `files` the files that hold violations, giving them back the rule's setting they had before (the team's options, or `"off"` when the team had none).
+  It baselines whole files: a new forbidden import in a baselined file passes until the file leaves the list; say so in the report.
+  `drift` reports a baselined violation that is gone as `fixed`; drop the file from the list then.
+- **Loop**: the project's `oxlint` entry (format `oxlint`); fast tier, as codemyrules says for the installed binary.
+- **Protect**: the oxlint config files.
+- Cycles: not covered.
+
+Docs: https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-restricted-imports, https://oxc.rs/docs/guide/usage/linter/config
 
 ## dependency-cruiser
 

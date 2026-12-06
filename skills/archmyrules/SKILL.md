@@ -61,7 +61,7 @@ The project is the current working directory, unless the user names another fold
 - **Workspace**: npm, pnpm or yarn workspaces, Nx (`nx.json`, `project.json` tags), Gradle `settings.gradle(.kts)` includes, Maven `<modules>`.
 - **Architecture tools and the rules the team wrote**, per stack, as [`references/tools.md`](references/tools.md) "Detect" lists them.
   Note each rule with its file, what it allows or forbids, its baseline, and whether CI runs it.
-- **The tools the project runs**: the ESLint version (`node_modules/.bin/eslint --version`), the Python environment that holds the dev tools, the Gradle or Maven wrapper.
+- **The tools the project runs**: the ESLint version (`node_modules/.bin/eslint --version`) or the oxlint version (`node_modules/.bin/oxlint --version`), the Python environment that holds the dev tools, the Gradle or Maven wrapper.
 - **Decision records and docs**: `docs/adr/`, `docs/decisions/`, `notes/decisions/`, `ADR-*.md`, `docs/`, the README.
 - **Agent docs**: every `CLAUDE.md`, `AGENTS.md` and `GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/*.md`, `.cursor/rules/`.
 - **A previous run**: a doc with an `<!-- archmyrules:model -->` block, at `docs/architecture.md` or at a path a `--doc` run used before (search for the marker).
@@ -203,7 +203,7 @@ Done when every rule's hits equal its violations, or the difference is explained
 
 ## 10. Baseline
 
-Put each rule's existing violations into the tool's native baseline, as [`references/tools.md`](references/tools.md) shows: ESLint bulk suppressions, dependency-cruiser known violations, import-linter `ignore_imports`, ArchUnit `FreezingArchRule`, a Konsist known-violation list.
+Put each rule's existing violations into the tool's native baseline, as [`references/tools.md`](references/tools.md) shows: ESLint bulk suppressions, an oxlint baseline override, dependency-cruiser known violations, import-linter `ignore_imports`, ArchUnit `FreezingArchRule`, a Konsist known-violation list.
 Then run the tool again with the baseline: it must report nothing.
 A rule with no violations gets no baseline.
 A baselined import the code drops later shows up in `drift` as `fixed`, to be removed.
@@ -225,7 +225,7 @@ Done when every line is answered or listed.
 
 ## 12. Hand over to codemyrules
 
-For each tool, prepare the `loop.json` linter entry and the `protect` paths from [`references/tools.md`](references/tools.md): format `eslint`, `dependency-cruiser`, `import-linter` or `junit`; tier `fast` or `full`; and `scope: "project"` for import-linter and JVM tests, whose command has no `{files}`.
+For each tool, prepare the `loop.json` linter entry and the `protect` paths from [`references/tools.md`](references/tools.md): format `eslint`, `oxlint`, `dependency-cruiser`, `import-linter` or `junit`; tier `fast` or `full`; and `scope: "project"` for import-linter and JVM tests, whose command has no `{files}`.
 JVM tests: time one filtered run as the reference describes; under 30 seconds they go in the full tier, otherwise they stay CI only and the report says so.
 `protect` always gets `docs/architecture.md`, every file that holds a rule or test, and every baseline file.
 
