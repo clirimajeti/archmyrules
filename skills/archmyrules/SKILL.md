@@ -49,6 +49,7 @@ Run alone, run every step.
 "Go ahead with your recommendations" from a user who is present is automatic mode, not this case: step 6 still asks its questions, because both modes confirm the doc.
 With nobody to answer, keep `status: draft`, build only `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules, and list everything else in the report: the 80-95% questions, guessed modules, cycles, doc conflicts, new dependencies and agent-doc edits.
 When the tool a rule needs is a new dependency, the rule waits for it: never write a home-made checker instead (a plain test or script that reads import lines), because it misses what the tool resolves and is one more thing to maintain.
+A rule in the team's own custom rule set is built only when the user picks it over the new dependency ([`references/tools.md`](references/tools.md) "Which tool"); with nobody to answer, it is an option in the report.
 A stack whose tool would be a new dependency gets no rules in that run.
 
 ## 1. Detect

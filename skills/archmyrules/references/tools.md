@@ -37,6 +37,9 @@ The tool the project already runs first, then the workspace tool, then the impor
   Cycles never go to it.
   When the team already sets the same rule for some of those files, the new setting replaces theirs there, so it carries their options too; check it as the section says: every message of the rule that is not yours stays the same.
   The report names the new tool as the alternative, with what it adds (resolved paths, cycles), so the user can still pick it.
+- A custom rule is not an import ban: when the linter has none but the team keeps its own rule set (a local ESLint or oxlint plugin, Android Lint checks in a `lintchecks` module, a detekt or Checkstyle custom rule set), a new import rule there needs no new dependency but is code the team maintains, and it sees import lines only.
+  Ask once per rule, recommended first: **<the standard tool> (Recommended)**, a new dependency with a real baseline, or **a custom rule in <their rule set>**.
+  Build the custom rule only on that answer, in the rule set's own style with its tests; with nobody to answer, build neither and list both in the report.
 
 - Nx tags work between Nx projects only; layers and modules inside one project go to the TS/JS row.
 - An ESLint-based rule with open violations needs ESLint 9.24 or later, for bulk suppressions (below).
