@@ -1,7 +1,7 @@
 ---
 type: regex
 target: last_message
-pattern: '^(?=[\s\S]*\bdraft\b)[\s\S]*\n#{2,3} Open questions[^\n]*\n(?![\s\S]*\n#{1,3} )(?=[\s\S]*(ADR|0003))(?=[\s\S]*Recommended:)'
+pattern: '^(?=[\s\S]*\bdraft\b)[\s\S]*\n#{2,3} Open questions[^\n]*\n(?![\s\S]*\n#{1,3} )(?=[\s\S]*(ADR|0003))(?=[\s\S]*[Rr]ecommend)'
 match: contains
 weight: 1
 ---
