@@ -187,6 +187,7 @@ Every message the tool lets you set says the rule, the reason with its link, and
 
 Where a tool allows no custom message, the rule's name carries the id, so the agent can look it up in the doc.
 New rules go beside the team's rules, in a new config entry, contract or test class; never change a team-written rule.
+Write them inline in the tool's own config or test file, never in a helper module or a function with parameters, also when the user wants to reuse the rule elsewhere: each project's rules come from its own model, so another project reuses them by running archmyrules there; say so in the report.
 JVM rules go into one test class, `ArchitectureTest`, in the project's test language.
 
 Done when every picked rule is written and its tool runs.
