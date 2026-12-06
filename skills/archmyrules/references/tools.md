@@ -28,7 +28,7 @@ The tool the project already runs first, then the workspace tool, then the impor
 |---|---|---|---|
 | TS/JS monorepo with Nx | Nx `@nx/enforce-module-boundaries` for rules between projects | - | - |
 | TS/JS | dependency-cruiser, eslint-plugin-boundaries or `import/no-restricted-paths` | ESLint [`no-restricted-imports`](#eslint-no-restricted-imports); oxlint [`no-restricted-imports`](#oxlint-no-restricted-imports) when the project lints with oxlint and not ESLint | eslint-plugin-boundaries when ESLint 9.24 or later is set up, else dependency-cruiser |
-| Python | import-linter | - | import-linter, in the dev group of `pyproject.toml` |
+| Python | import-linter | ruff [`banned-api`](#ruff-banned-api) in a `ruff.toml` of the importing folder, when the project runs ruff | import-linter, in the dev group of `pyproject.toml` |
 | Kotlin only | Konsist, ArchUnit or Checkstyle [`ImportControl`](#checkstyle-importcontrol) on the Java side | - | Konsist, `testImplementation` |
 | Java or mixed JVM | ArchUnit, Konsist or Checkstyle [`ImportControl`](#checkstyle-importcontrol) | - | ArchUnit `archunit-junit5`, `testImplementation` |
 
@@ -59,7 +59,7 @@ When the model lives in another file because the team owns `docs/architecture.md
 ## Loop entries and protect
 
 Each section below ends with the `loop.json` linter entry and the `protect` paths that codemyrules installs (SKILL.md step 12).
-- `format`: `eslint`, `oxlint`, `dependency-cruiser`, `import-linter` or `junit`.
+- `format`: `eslint`, `oxlint`, `ruff`, `dependency-cruiser`, `import-linter` or `junit`.
 - `tier`: `fast` after every edit, `full` at the end of the turn.
   A tool goes in the fast tier only as an installed binary whose run on one file takes under about 1 second; time it once.
 - `scope: "project"`: for tools that check the whole project and take no file list (import-linter, JVM tests).
@@ -360,6 +360,34 @@ TS/JS rules outside ESLint, and the choice when ESLint is older than 9.24.
 - **Protect**: `.dependency-cruiser*` (the config and the known-violations file).
 
 Docs: https://github.com/sverweij/dependency-cruiser/blob/main/doc/rules-reference.md, https://github.com/sverweij/dependency-cruiser/blob/main/doc/cli.md
+
+## ruff `banned-api`
+
+ruff's `flake8-tidy-imports` ban (TID251), for a Python project that runs ruff and not import-linter; no new dependency.
+Checked with ruff 0.17.6: it resolves relative imports (`from ..api import x`, `from .. import api`), so it sees the same edges as the scan.
+The ban in the main config covers the whole project, so a ban for one folder goes into a config file in that folder, which ruff uses for the files below it.
+- **Where**: a `ruff.toml` in the importing folder (the layer's or module's package), inline:
+
+  ```toml
+  extend = "../../pyproject.toml"   # the config that held these files' settings before
+
+  [lint.flake8-tidy-imports.extend-banned-api]
+  # models-no-api (docs/architecture.md#rule-models-no-api)
+  "myapp.api".msg = "models-no-api: models must not import the API, the API is built on the models (docs/architecture.md#rule-models-no-api). Move the shared code into models or a common module."
+  ```
+
+  `extend` keeps every other setting of the parent, and `extend-banned-api` adds to the team's ban list instead of replacing it.
+  The folder's files must get TID251 from the parent's `select` (or `extend-select` in this file); check that `ruff check --show-settings <a file in the folder>` lists the parent's bans and yours.
+  A `ruff.toml` inside a package ships in its wheel unless the build excludes it: say so, and exclude it only in the way the build file already excludes files.
+- **Verify**: `ruff check --select TID251 --ignore-noqa <folder>` with the project's ruff (the version CI pins); count the hits whose message starts with the id.
+  Run the team's bans on a probe file in the folder, or compare the TID251 hits of their entries before and after: they must stay the same.
+- **Baseline**: ruff has no baseline file: add `# noqa: TID251` to each violating import line (the first line of a parenthesized import).
+  It keeps new imports in the same file failing; with RUF100 on, a `noqa` whose import is gone is reported, so the baseline only shrinks.
+- **Loop**: the project's `ruff` entry (format `ruff`).
+- **Protect**: the new `ruff.toml` files.
+- Cycles: not covered.
+
+Docs: https://docs.astral.sh/ruff/settings/#lint_flake8-tidy-imports_banned-api, https://docs.astral.sh/ruff/configuration/#config-file-discovery
 
 ## import-linter
 

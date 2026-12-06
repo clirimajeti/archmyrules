@@ -204,7 +204,7 @@ Done when every rule's hits equal its violations, or the difference is explained
 
 ## 10. Baseline
 
-Put each rule's existing violations into the tool's native baseline, as [`references/tools.md`](references/tools.md) shows: ESLint bulk suppressions, an oxlint baseline override, dependency-cruiser known violations, import-linter `ignore_imports`, ArchUnit `FreezingArchRule`, a Konsist known-violation list.
+Put each rule's existing violations into the tool's native baseline, as [`references/tools.md`](references/tools.md) shows: ESLint bulk suppressions, an oxlint baseline override, ruff `# noqa: TID251` lines, dependency-cruiser known violations, import-linter `ignore_imports`, ArchUnit `FreezingArchRule`, a Konsist known-violation list.
 Then run the tool again with the baseline: it must report nothing.
 A rule with no violations gets no baseline.
 A baselined import the code drops later shows up in `drift` as `fixed`, to be removed.
@@ -226,7 +226,7 @@ Done when every line is answered or listed.
 
 ## 12. Hand over to codemyrules
 
-For each tool, prepare the `loop.json` linter entry and the `protect` paths from [`references/tools.md`](references/tools.md): format `eslint`, `oxlint`, `dependency-cruiser`, `import-linter` or `junit`; tier `fast` or `full`; and `scope: "project"` for import-linter and JVM tests, whose command has no `{files}`.
+For each tool, prepare the `loop.json` linter entry and the `protect` paths from [`references/tools.md`](references/tools.md): format `eslint`, `oxlint`, `ruff`, `dependency-cruiser`, `import-linter` or `junit`; tier `fast` or `full`; and `scope: "project"` for import-linter and JVM tests, whose command has no `{files}`.
 JVM tests: time one filtered run as the reference describes; under 30 seconds they go in the full tier, otherwise they stay CI only and the report says so.
 `protect` always gets `docs/architecture.md`, every file that holds a rule or test, and every baseline file.
 
@@ -286,7 +286,7 @@ eslint-pattern-rules and backend-pattern-rules hand an architecture convention t
 Run only for that convention, not a full re-run:
 - **The model has a rule for it that nothing builds yet** (its tool is not set up, or no config or test holds its id): choose its tool again by [`references/tools.md`](references/tools.md) "Which tool", set the rule's `tool`, fill its `violations` from `count --full`, re-render with `draft <dir>`, and continue at step 8 for that rule only.
   The rule is confirmed already, so with nobody to answer it is built when its tool needs no new dependency, and waits for the dependency otherwise.
-  The tool order, in short: an architecture tool the project runs; else an import ban that is only config in the linter it runs (ESLint or oxlint `no-restricted-imports`, Checkstyle `ImportControl`); else the standard tool as a new dependency.
+  The tool order, in short: an architecture tool the project runs; else an import ban that is only config in the linter it runs (ESLint or oxlint `no-restricted-imports`, a folder `ruff.toml` with ruff's `extend-banned-api`, Checkstyle `ImportControl`); else the standard tool as a new dependency.
   Rule code is never the default: a custom lint rule, detector or test that reads imports, also in the team's own rule set, is built only when the user picks it over the new dependency; with nobody to answer, both are options in the report.
   "Write a lint rule" or "add a check" names the goal, not that pick: the user picks rule code only when asked the question, or when they name it outright ("a detector in lintchecks").
 - **The model has a rule for it that is built**: build nothing; the report says which rule and tool enforce it.
