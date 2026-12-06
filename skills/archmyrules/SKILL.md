@@ -37,7 +37,7 @@ Running the project's own installed linters, tests and build tools is fine.
 A new dev or test dependency is added only after the user's yes, with the exact change shown first, at most one per stack, pinned in the lock file, and never in a run with nobody to answer.
 
 **Existing architecture rules belong to the team.**
-ArchUnit or Konsist tests, import-linter contracts, dependency-cruiser rules, `eslint-plugin-boundaries`, `import/no-restricted-paths` and Nx tags the team wrote are confirmed decisions, recorded in the model with `source: 'existing'`.
+ArchUnit or Konsist tests, Checkstyle `ImportControl` files, import-linter contracts, dependency-cruiser rules, `eslint-plugin-boundaries`, `import/no-restricted-paths` and Nx tags the team wrote are confirmed decisions, recorded in the model with `source: 'existing'`.
 Never edit or remove them; new rules go beside them.
 An existing rule that looks wrong (the code mostly does what it forbids, or nothing runs it) is only reported.
 

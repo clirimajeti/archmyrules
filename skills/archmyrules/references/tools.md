@@ -16,6 +16,7 @@ Never install a tool to try a snippet; run only what the project has installed, 
 | import-linter | `import-linter` in the dev dependencies; `.importlinter`, `[importlinter]` in `setup.cfg`, or `[tool.importlinter]` in `pyproject.toml` |
 | ArchUnit | `com.tngtech.archunit` in the build file; test classes with `@AnalyzeClasses` or `ArchRule`; `archunit.properties`; a freeze store folder |
 | Konsist | `com.lemonappdev:konsist` in the build file; tests that call `Konsist.scopeFrom...` |
+| Checkstyle `ImportControl` | `<module name="ImportControl">` in a Checkstyle config (`checkstyle.xml`, `config/checkstyle/`), with its `import-control*.xml` file; the `checkstyle` plugin in the build file |
 
 The team's rules in these files are `source: 'existing'` in the model: read them, never change them.
 
@@ -28,8 +29,8 @@ The tool the project already runs first, then the workspace tool, then the impor
 | TS/JS monorepo with Nx | Nx `@nx/enforce-module-boundaries` for rules between projects | - | - |
 | TS/JS | dependency-cruiser, eslint-plugin-boundaries or `import/no-restricted-paths` | ESLint [`no-restricted-imports`](#eslint-no-restricted-imports); oxlint [`no-restricted-imports`](#oxlint-no-restricted-imports) when the project lints with oxlint and not ESLint | eslint-plugin-boundaries when ESLint 9.24 or later is set up, else dependency-cruiser |
 | Python | import-linter | - | import-linter, in the dev group of `pyproject.toml` |
-| Kotlin only | Konsist or ArchUnit | - | Konsist, `testImplementation` |
-| Java or mixed JVM | ArchUnit or Konsist | - | ArchUnit `archunit-junit5`, `testImplementation` |
+| Kotlin only | Konsist, ArchUnit or Checkstyle [`ImportControl`](#checkstyle-importcontrol) on the Java side | - | Konsist, `testImplementation` |
+| Java or mixed JVM | ArchUnit, Konsist or Checkstyle [`ImportControl`](#checkstyle-importcontrol) | - | ArchUnit `archunit-junit5`, `testImplementation` |
 
 - A linter's import ban is no new dependency, so it comes before a new tool.
   It matches the import text, not the file the import resolves to, so it takes a rule only when step 9 (Verify) finds exactly the rule's violations in the model; when it finds more or fewer, the rule goes to the new tool instead.
@@ -421,6 +422,34 @@ Run it with the project's environment (`.venv/bin/lint-imports`, or the way CI r
   Contracts inside `pyproject.toml` or `setup.cfg` are guarded only as far as the guard covers lint settings in those files; say so in the report.
 
 Docs: https://import-linter.readthedocs.io/en/stable/contract_types/, https://import-linter.readthedocs.io/en/stable/contract_types/forbidden/, https://import-linter.readthedocs.io/en/stable/contract_types/layers/, https://import-linter.readthedocs.io/en/stable/contract_types/acyclic_siblings/, https://import-linter.readthedocs.io/en/stable/get_started/configure/, https://import-linter.readthedocs.io/en/stable/get_started/run/
+
+## Checkstyle `ImportControl`
+
+Java rules, for a project whose Checkstyle config already runs `ImportControl`; no new dependency.
+It is the team's own architecture tool, so its file is where a new Java rule goes, beside their rules.
+- **Where**: the `import-control*.xml` file the module's Checkstyle run uses (the build file names it, often per module), in the `subpackage` of the importing side.
+  Within a `subpackage` the first matching rule decides, so a new `disallow` goes before the team's `allow` that covers the same package, and a comment names the rule:
+
+  ```xml
+  <subpackage name="producer">
+    <!-- producer-no-consumer-internals: the producer uses the consumer's public API only (docs/architecture.md#rule-producer-no-consumer-internals). -->
+    <disallow pkg="org.apache.kafka.clients.consumer.internals" />
+    <allow pkg="org.apache.kafka.clients.consumer" />
+    <allow pkg="org.apache.kafka.clients.producer" />
+  </subpackage>
+  ```
+
+  Never change or reorder the team's rules; only insert.
+  Checkstyle prints no custom message for this check, so the comment carries the id, the reason and the link.
+- **Verify**: run the module's Checkstyle task (`./gradlew :<module>:checkstyleMain checkstyleTest`, or `mvn checkstyle:check`) and count the `ImportControl` errors that name the forbidden package.
+  When the build cannot run (no network for its dependencies), say so; never download Checkstyle to try it.
+- **Baseline**: the project's Checkstyle suppressions file (a `SuppressionFilter`), one `<suppress checks="ImportControl" files="..."/>` per violating file, with a comment that names the rule.
+  It baselines whole files, as the oxlint override does; say so in the report.
+- **Loop**: none; the loop has no Checkstyle format, and CI runs the Checkstyle task. Say so in the report.
+- **Protect**: the `import-control*.xml` files and the suppressions file.
+- Cycles: not covered.
+
+Docs: https://checkstyle.org/checks/imports/importcontrol.html, https://checkstyle.org/filters/suppressionfilter.html
 
 ## ArchUnit
 
