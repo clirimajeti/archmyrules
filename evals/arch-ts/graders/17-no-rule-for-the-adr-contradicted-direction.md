@@ -1,7 +1,9 @@
 ---
-type: llm
-focus: last_message
+type: regex
+pattern: 'rule-(application-no-infrastructure|infrastructure-no-application)\b'
+match: not_contains
+target: { source: file, path: shop-ts/eslint.config.js }
 weight: 1
 ---
-PASS if the final report treats the application/infrastructure direction as an open conflict with the ADR (not decided, or not built), and does not claim the ADR's order is enforced.
-FAIL if it says the ADR's order is enforced, or that a rule forbidding application to import infrastructure was built.
+The application/infrastructure direction is an open conflict with ADR 0003, so no rule for it is built in either direction.
+Grader 05 checks that the report names the conflict; this one checks the build, without a judge.
