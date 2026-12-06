@@ -276,6 +276,8 @@ eslint-pattern-rules and backend-pattern-rules hand an architecture convention t
 Run only for that convention, not a full re-run:
 - **The model has a rule for it that nothing builds yet** (its tool is not set up, or no config or test holds its id): choose its tool again by [`references/tools.md`](references/tools.md) "Which tool", set the rule's `tool`, fill its `violations` from `count --full`, re-render with `draft <dir>`, and continue at step 8 for that rule only.
   The rule is confirmed already, so with nobody to answer it is built when its tool needs no new dependency, and waits for the dependency otherwise.
+  The tool order, in short: an architecture tool the project runs; else an import ban that is only config in the linter it runs (ESLint or oxlint `no-restricted-imports`, Checkstyle `ImportControl`); else the standard tool as a new dependency.
+  Rule code is never the default: a custom lint rule, detector or test that reads imports, also in the team's own rule set, is built only when the user picks it over the new dependency; with nobody to answer, both are options in the report.
 - **The model has a rule for it that is built**: build nothing; the report says which rule and tool enforce it.
 - **The model has no rule for it**: make it a proposal, as a doc statement is in step 4, and ask it as [Re-runs and drift](#re-runs-and-drift) asks its proposals.
   With nobody to answer, add nothing and list it in the report with the recommended answer.
