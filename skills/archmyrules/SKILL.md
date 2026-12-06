@@ -1,6 +1,6 @@
 ---
 name: archmyrules
-description: Infer a project's architecture from its imports (layers, module boundaries with public APIs, cycles between modules), confirm it with the user in docs/architecture.md, and enforce it in the project's own tools with baselines for old violations, through Nx enforce-module-boundaries, eslint-plugin-boundaries, import/no-restricted-paths, dependency-cruiser, import-linter, ArchUnit or Konsist. A codemyrules sub-skill that also runs alone. Use when the user asks for architecture rules or architecture tests, says "enforce our layers" or asks to enforce module boundaries, wants to stop cycles between modules, or asks to document or check their architecture. Not for single code patterns; use eslint-pattern-rules or backend-pattern-rules for those.
+description: Infer a project's architecture from its imports (layers, module boundaries with public APIs, cycles between modules), confirm it with the user in docs/architecture.md, and enforce it in the project's own tools with baselines for old violations, through Nx enforce-module-boundaries, eslint-plugin-boundaries, import/no-restricted-paths, ESLint no-restricted-imports, dependency-cruiser, import-linter, ArchUnit or Konsist. A codemyrules sub-skill that also runs alone. Use when the user asks for architecture rules or architecture tests, says "enforce our layers" or asks to enforce module boundaries, wants to stop cycles between modules, or asks to document or check their architecture. Not for single code patterns; use eslint-pattern-rules or backend-pattern-rules for those.
 version: "0.1.0"
 metadata:
   author: clirimajeti <clirimajeti@gmail.com>
@@ -267,6 +267,18 @@ Turn each item into a proposal: add the module with its rules, fix or drop the d
 Ask them in one `AskUserQuestion` round, apply the accepted ones to the block, re-render with `draft <dir>`, and continue at step 8 for every rule that changed.
 With nobody to answer, apply nothing and list the proposals in the report.
 Driven by codemyrules, stop after applying the accepted proposals with the same [hand-back](#hand-back-to-codemyrules), listing the new and changed rules.
+
+## A convention from a pattern skill
+
+eslint-pattern-rules and backend-pattern-rules hand an architecture convention to archmyrules when the user named it and a model exists; the user has already said yes to that, or nobody can answer and yes is the recommended answer.
+Run only for that convention, not a full re-run:
+- **The model has a rule for it that nothing builds yet** (its tool is not set up, or no config or test holds its id): choose its tool again by [`references/tools.md`](references/tools.md) "Which tool", set the rule's `tool`, fill its `violations` from `count --full`, re-render with `draft <dir>`, and continue at step 8 for that rule only.
+  The rule is confirmed already, so with nobody to answer it is built when its tool needs no new dependency, and waits for the dependency otherwise.
+- **The model has a rule for it that is built**: build nothing; the report says which rule and tool enforce it.
+- **The model has no rule for it**: make it a proposal, as a doc statement is in step 4, and ask it as [Re-runs and drift](#re-runs-and-drift) asks its proposals.
+  With nobody to answer, add nothing and list it in the report with the recommended answer.
+
+The report of the pattern skill names the hand-over; archmyrules' own report (step 13) covers only that convention.
 
 ## Hand-back to codemyrules
 

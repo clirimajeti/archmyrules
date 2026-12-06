@@ -21,15 +21,20 @@ The team's rules in these files are `source: 'existing'` in the model: read them
 
 ## Which tool
 
-The tool the project already runs first, then the workspace tool, then the standard tool for the stack:
+The tool the project already runs first, then the workspace tool, then the import ban of the linter the project already runs, then the standard tool for the stack:
 
-| Stack | Existing tool found | None found (a new dependency, needs the user's yes) |
-|---|---|---|
-| TS/JS monorepo with Nx | Nx `@nx/enforce-module-boundaries` for rules between projects | - |
-| TS/JS | dependency-cruiser, eslint-plugin-boundaries or `import/no-restricted-paths` | eslint-plugin-boundaries when ESLint 9.24 or later is set up, else dependency-cruiser |
-| Python | import-linter | import-linter, in the dev group of `pyproject.toml` |
-| Kotlin only | Konsist or ArchUnit | Konsist, `testImplementation` |
-| Java or mixed JVM | ArchUnit or Konsist | ArchUnit `archunit-junit5`, `testImplementation` |
+| Stack | Existing tool found | Only the linter found (no new dependency) | None found (a new dependency, needs the user's yes) |
+|---|---|---|---|
+| TS/JS monorepo with Nx | Nx `@nx/enforce-module-boundaries` for rules between projects | - | - |
+| TS/JS | dependency-cruiser, eslint-plugin-boundaries or `import/no-restricted-paths` | ESLint [`no-restricted-imports`](#eslint-no-restricted-imports) | eslint-plugin-boundaries when ESLint 9.24 or later is set up, else dependency-cruiser |
+| Python | import-linter | - | import-linter, in the dev group of `pyproject.toml` |
+| Kotlin only | Konsist or ArchUnit | - | Konsist, `testImplementation` |
+| Java or mixed JVM | ArchUnit or Konsist | - | ArchUnit `archunit-junit5`, `testImplementation` |
+
+- A linter's import ban is no new dependency, so it comes before a new tool.
+  It matches the import text, not the file the import resolves to, so it takes a rule only when step 9 (Verify) finds exactly the rule's violations in the model; when it finds more or fewer, the rule goes to the new tool instead.
+  Cycles never go to it.
+  The report names the new tool as the alternative, with what it adds (resolved paths, cycles), so the user can still pick it.
 
 - Nx tags work between Nx projects only; layers and modules inside one project go to the TS/JS row.
 - An ESLint-based rule with open violations needs ESLint 9.24 or later, for bulk suppressions (below).
@@ -60,7 +65,7 @@ Each section below ends with the `loop.json` linter entry and the `protect` path
 
 ## ESLint bulk suppressions
 
-The baseline for every ESLint-based rule (eslint-plugin-boundaries, `import/no-restricted-paths`, Nx).
+The baseline for every ESLint-based rule (eslint-plugin-boundaries, `import/no-restricted-paths`, `no-restricted-imports`, Nx).
 They need ESLint 9.24 or later; check with `node_modules/.bin/eslint --version`.
 CI enforces the rules on new code; the ESLint suggestions layer is not used for architecture rules, because CI does not run it.
 
@@ -211,6 +216,40 @@ From `eslint-plugin-import` or `eslint-plugin-import-x`, when one is installed; 
 - Cycles: not covered; use a direction rule per cycle (the minority direction forbidden) or dependency-cruiser.
 
 Docs: https://github.com/import-js/eslint-plugin-import/blob/main/docs/rules/no-restricted-paths.md
+
+## ESLint `no-restricted-imports`
+
+ESLint's core rule, for a project with ESLint and no architecture tool; no new dependency.
+Use `@typescript-eslint/no-restricted-imports` instead when the project's config already sets it, or when typescript-eslint is installed and the doc allows type-only imports (its `allowTypeImports`); turn the core rule off in the same object, as typescript-eslint asks.
+- **Where**: a new config object at the end of `eslint.config.*`, one object per source layer or module, its `files` the importing side and one `patterns` entry per rule.
+  ESLint keeps only the last setting of a rule for a file, so when the team already sets the rule for those files, copy their paths and patterns into the new object first and unchanged, and say so in the report.
+
+  ```js
+  {
+    files: ['src/web/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [
+        {
+          regex: '(^|/)infrastructure(/|$)',
+          message: 'web must not import infrastructure, web reaches infrastructure through application (docs/architecture.md#rule-web-no-infrastructure). Call an application service instead.',
+        },
+      ] }],
+    },
+  }
+  ```
+
+  The pattern sees the import text only: `../infrastructure/db`, `@/infrastructure` and `export ... from` all match, a file that is reached through a path alias with another name does not, and dynamic `import()` and `require()` are not checked.
+  Write the `regex` from the model's violations (read the import at each `from` and `line`), so it matches each of their import texts and no other import of those files.
+  `regex` needs a recent ESLint 9; with an older one, use `group` (gitignore-style patterns) and verify the same way.
+- **Verify**: run ESLint on the `files` of each object and count the rule's messages per rule message.
+  More hits than violations means the pattern is too wide (a package or folder with the same name); fewer means an alias or a path form it misses.
+  Narrow or widen the `regex`; when no pattern gives exactly the violations, the rule goes to the new tool ("Which tool").
+- **Baseline**: ESLint bulk suppressions with `--suppress-rule no-restricted-imports` (9.24 or later).
+  The suppression is per rule and file, not per pattern, so a team setting of the same rule in the same files has its open errors suppressed too: list them first, as "ESLint bulk suppressions" says.
+- **Loop**, **protect**: as for eslint-plugin-boundaries.
+- Cycles: not covered.
+
+Docs: https://eslint.org/docs/latest/rules/no-restricted-imports, https://typescript-eslint.io/rules/no-restricted-imports/
 
 ## dependency-cruiser
 
