@@ -251,6 +251,16 @@ With nobody to answer, the report's last section is `## Open questions`, so the 
 It is a numbered list with one item per question, each as the question, then `Recommended:` with your answer and its reason.
 A doc conflict is one of them, and its answer names the side you recommend, not only the options.
 Put every one of them in this section, also when a decisions file holds them too, and nothing after it but one line: `docs/architecture.md` stays a draft until someone confirms it.
+Use this exact heading, also when the user asked to write down your decisions in other words, and end the report like this:
+
+```markdown
+## Open questions
+
+1. <the question>? Recommended: <your answer>, because <the reason>.
+2. ...
+
+`docs/architecture.md` stays a draft until someone confirms it.
+```
 
 ## Re-runs and drift
 
