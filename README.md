@@ -8,6 +8,7 @@ archmyrules finds the layers, module boundaries and cycles your code already fol
 Old violations go into each tool's own baseline, so CI stays green and only new violations fail.
 
 It is a sub-skill of [codemyrules](https://github.com/clirimajeti/codemyrules), which runs it when you pick the architecture scope.
+When you name an architecture rule to eslint-pattern-rules or backend-pattern-rules, they ask you if they can hand it to archmyrules.
 You can also use it alone.
 
 ## What it checks
@@ -23,16 +24,41 @@ Nothing is enforced until you confirm it.
 
 ## Supported tools
 
-| Stack | Tools |
-|---|---|
-| TypeScript and JavaScript | Nx `@nx/enforce-module-boundaries`, `eslint-plugin-boundaries`, `import/no-restricted-paths`, dependency-cruiser |
-| Python | import-linter |
-| Kotlin | Konsist, ArchUnit |
-| Java | ArchUnit, Konsist |
+The skill uses the first option that exists in your project:
 
-The skill takes the tool your project already runs.
-When there is none, it proposes the standard one for the stack and adds it only after your yes.
+1. **An architecture tool your project already runs.**
+2. **The import ban of a linter your project already runs.** This adds no new dependency.
+3. **The standard tool for the stack.** This is a new dependency, so the skill adds it only after your yes.
+
+| Stack | 1. Architecture tool | 2. Linter import ban | 3. Standard tool |
+|---|---|---|---|
+| TypeScript and JavaScript | Nx `@nx/enforce-module-boundaries`, `eslint-plugin-boundaries`, `import/no-restricted-paths`, dependency-cruiser | ESLint or oxlint `no-restricted-imports` | eslint-plugin-boundaries (ESLint 9.24 or later), else dependency-cruiser |
+| Python | import-linter | ruff `banned-api` in a `ruff.toml` of the importing folder | import-linter |
+| Kotlin | Konsist, ArchUnit, Checkstyle `ImportControl` on the Java side | - | Konsist |
+| Java | ArchUnit, Konsist, Checkstyle `ImportControl` | - | ArchUnit |
+
+A linter's import ban matches the import text, not the file it resolves to.
+So the skill uses it only when the ban finds exactly the rule's violations, and never for cycles.
+Otherwise the rule goes to the standard tool.
+
+The old violations go into each tool's own baseline:
+
+| Tool | Baseline |
+|---|---|
+| ESLint, also Nx, eslint-plugin-boundaries and `import/no-restricted-paths` | bulk suppressions (`eslint-suppressions.json`) |
+| oxlint | an override that gives the violating files their old setting |
+| ruff | `# noqa: TID251` on each violating line |
+| Checkstyle | the suppressions file of its `SuppressionFilter` |
+| dependency-cruiser | the known-violations file |
+| import-linter | `ignore_imports` |
+| ArchUnit | `FreezingArchRule` and its violation store |
+| Konsist | a list of known violations in the test class |
+
 Architecture rules your team wrote are never changed or removed: new rules go beside them.
+When a new rule shares a setting with your team's options, for example `no-restricted-imports`, the new setting carries your options too.
+
+The skill writes no custom lint rule, detector or test of its own unless you choose it.
+If your team has its own rule set (for example Android Lint checks), the skill asks you: the standard tool or a rule in your rule set.
 
 ## No downloads
 
