@@ -1,0 +1,17 @@
+{
+  "name": "archmyrules",
+  "owner": {
+    "name": "clirimajeti",
+    "url": "https://github.com/clirimajeti"
+  },
+  "description": "A skill that infers a project's architecture from its imports and enforces it in the tools the project already runs.",
+  "plugins": [
+    {
+      "name": "archmyrules",
+      "source": "./",
+      "description": "Infer layers, module boundaries and cycles from the imports, confirm them in docs/architecture.md, and enforce them with baselines.",
+      "category": "engineering",
+      "keywords": ["architecture", "imports", "layers", "boundaries", "lint"]
+    }
+  ]
+}
