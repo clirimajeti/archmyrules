@@ -38,6 +38,7 @@ A new dev or test dependency is added only after the user's yes, with the exact 
 
 **Existing architecture rules belong to the team.**
 ArchUnit or Konsist tests, Checkstyle `ImportControl` files, import-linter contracts, dependency-cruiser rules, `eslint-plugin-boundaries`, `import/no-restricted-paths` and Nx tags the team wrote are confirmed decisions, recorded in the model with `source: 'existing'`.
+Record every one of them, one model rule per zone, contract, test or tag constraint, also those about other things than layers and modules (an adapter zone), so the doc shows all the team's import rules.
 Never edit or remove them; new rules go beside them.
 An existing rule that looks wrong (the code mostly does what it forbids, or nothing runs it) is only reported.
 
@@ -93,7 +94,10 @@ Keep each statement's file and line.
 Compare each with the counts, as [`references/inference.md`](references/inference.md) "Docs against code" describes: a statement the code follows backs a rule (`source: 'doc'`), one the code breaks is a conflict.
 Mark each agent-doc line a rule would cover, for step 11.
 
-Done when every architecture statement backs a rule, is a conflict, or is noted as not checkable.
+A statement the count does not measure (nested sub-modules, a `common` folder, a rule about one file kind) is never dropped: it goes into the report's "not built" part with the reason, or into a step 6 question when a rule could follow from it.
+An exception a doc grants ("siblings may share a `common` folder") goes into a rule only after the user's yes in step 6; say whether the folder exists today.
+
+Done when every architecture statement backs a rule, is a conflict, or is listed as not measured.
 
 ## 4. Build the model
 
@@ -246,7 +250,7 @@ Keep it short, one part per source root:
 - `docs/architecture.md`: its status, and the doc and agent-doc lines changed, shortened or kept
 - the loop entries and protect paths, or why a tool has none (a JVM run over 30 seconds)
 - existing rules that look wrong, reported only
-- not built: open questions, `ask` proposals, guessed modules, cycles, doc conflicts, rules waiting for a dependency, unsupported stacks
+- not built: open questions, `ask` proposals, guessed modules, cycles, doc conflicts, doc statements the count does not measure, rules waiting for a dependency, unsupported stacks
 - the count's warnings and unresolved imports, when they could change a proposal
 
 With nobody to answer, the report's last section is `## Open questions`, so the next run with a person present can confirm the draft.
