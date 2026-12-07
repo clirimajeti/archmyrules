@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { directions, layerProposals, boundaryProposals, moduleCycles, layerOrder, skipProposal } from '../count.mjs';
+import { directions, layerProposals, boundaryProposals, moduleCycles, layerOrder, skipProposal, isolationProposal } from '../count.mjs';
 
 const layers = [{ name: 'web', paths: ['web'] }, { name: 'application', paths: ['app'] }];
 const mk = (from, to, n) => Array.from({ length: n }, (_, i) => ({ from: `${from}/f${i}.ts`, to: `${to}/g${i}.ts`, line: i + 1 }));
@@ -274,4 +274,29 @@ test('count CLI: an ask layer pair caps the skip proposal at ask', () => {
   const sec = JSON.parse(execFileSync('node', [cli, 'count', root], { encoding: 'utf8' })).sections[0];
   assert.equal(sec.proposals.find((p) => p.from === 'web' && p.to === 'application').status, 'ask');
   assert.equal(sec.proposals.find((p) => p.kind === 'skip').status, 'ask');
+});
+
+test('isolationProposal: modules without a public API; imports into shared follow, into another such module are against', () => {
+  const modules = [
+    { name: 'a', path: 'src/module/a', publicApi: [] },
+    { name: 'b', path: 'src/module/b', publicApi: [] },
+    { name: 'c', path: 'src/module/c', publicApi: ['src/module/c/index.ts'] },
+  ];
+  const e = (from, to) => ({ from, to, line: 1 });
+  const edges = [
+    ...Array.from({ length: 19 }, () => e('src/module/a/x.ts', 'src/shared/u.ts')),
+    e('src/module/a/x.ts', 'src/module/b/y.ts'),
+    e('src/module/a/x.ts', 'src/module/a/z.ts'),
+    e('src/module/a/x.ts', 'src/module/c/index.ts'),
+    e('src/app/m.ts', 'src/module/a/x.ts'),
+    { from: 'src/module/b/y.ts', to: null, line: 2 },
+  ];
+  const p = isolationProposal(edges, modules, 'src/module', { full: true });
+  assert.equal(p.kind, 'isolation');
+  assert.equal(p.to, 'src/module');
+  assert.equal(p.follow, 19);
+  assert.equal(p.against, 1);
+  assert.equal(p.status, 'rule');
+  assert.deepEqual(p.violations, [{ from: 'src/module/a/x.ts', to: 'src/module/b/y.ts', line: 1 }]);
+  assert.equal(isolationProposal(edges, modules.slice(1), 'src/module'), null);
 });

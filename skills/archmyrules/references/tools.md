@@ -16,6 +16,7 @@ Never install a tool to try a snippet; run only what the project has installed, 
 | import-linter | `import-linter` in the dev dependencies; `.importlinter`, `[importlinter]` in `setup.cfg`, or `[tool.importlinter]` in `pyproject.toml` |
 | ArchUnit | `com.tngtech.archunit` in the build file; test classes with `@AnalyzeClasses` or `ArchRule`; `archunit.properties`; a freeze store folder |
 | Konsist | `com.lemonappdev:konsist` in the build file; tests that call `Konsist.scopeFrom...` |
+| The team's architecture tests | a test folder named `arch`, `architecture` or `archunit` (`tests/arch`, `src/test/.../architecture`) or a `test:arch` script, with tests that read imports or file paths; a home-made suite, not one of the tools above |
 | Checkstyle `ImportControl` | `<module name="ImportControl">` in a Checkstyle config (`checkstyle.xml`, `config/checkstyle/`), with its `import-control*.xml` file; the `checkstyle` plugin in the build file |
 
 The team's rules in these files are `source: 'existing'` in the model: read them, never change them.
@@ -35,11 +36,16 @@ The tool the project already runs first, then the workspace tool, then the impor
 - A linter's import ban is no new dependency, so it comes before a new tool.
   It matches the import text, not the file the import resolves to, so it takes a rule only when step 9 (Verify) finds exactly the rule's violations in the model; when it finds more or fewer, the rule goes to the new tool instead.
   Cycles never go to it.
-  When the team already sets the same rule for some of those files, the new setting replaces theirs there, so it carries their options too; check it as the section says: every message of the rule that is not yours stays the same.
+  When the team already sets the same rule for some of those files, the new setting replaces theirs there.
+  Where each entry names its own importing files (`import/no-restricted-paths` zones, boundaries policies), add the new entries at the end of the team's own list, after theirs, which stay unchanged: one list, nothing to keep in sync.
+  Only where the entries cannot name their files (`no-restricted-imports`, where the object's `files` decide) does a new object carry a copy of the team's options; say so in the report.
+  Either way, check it as the section says: every message of the rule that is not yours stays the same.
   The report names the new tool as the alternative, with what it adds (resolved paths, cycles), so the user can still pick it.
-- A custom rule is not an import ban: when the linter has none but the team keeps its own rule set (a local ESLint or oxlint plugin, Android Lint checks in a `lintchecks` module, a detekt or Checkstyle custom rule set), a new import rule there needs no new dependency but is code the team maintains, and it sees import lines only.
-  Ask once per rule, recommended first: **<the standard tool> (Recommended)**, a new dependency with a real baseline, or **a custom rule in <their rule set>**.
-  Build the custom rule only on that answer, in the rule set's own style with its tests; with nobody to answer, build neither and list both in the report.
+- A custom rule is not an import ban: when the team keeps its own rule set (a local ESLint or oxlint plugin, Android Lint checks in a `lintchecks` module, a detekt or Checkstyle custom rule set, or its own architecture tests, "Detect"), a new import rule there needs no new dependency but is code the team maintains.
+  Offer it as one option of the tool question whenever the team has such a rule set, also when an existing tool or the linter could take the rule: once per rule, recommended first, **<the tool from the table> (Recommended)**, then **a rule in <their rule set>**, each with what it costs and gives.
+  It costs code the team maintains, and a home-made test sees what its helpers resolve, often import lines only; it gives no new dependency, and one test can cover every module, new ones too, where the tool needs one entry per module ("Isolation rules").
+  Recommend the team's rule set instead when the tool needs one entry per module and the team's suite already has a test of the same kind (an import direction test), since a new module would otherwise go unchecked.
+  Build it only on that answer, in the rule set's own style, next to its tests of the same kind, with its baseline in the suite's own form (a list in the test, or the suite's "changed files only" check); with nobody to answer, build neither and list both in the report.
 
 - Nx tags work between Nx projects only; layers and modules inside one project go to the TS/JS row.
 - An ESLint-based rule with open violations needs ESLint 9.24 or later, for bulk suppressions (below).
@@ -190,8 +196,11 @@ Docs: https://www.jsboundaries.dev/docs/rules/dependencies/, https://www.jsbound
 ## `import/no-restricted-paths`
 
 From `eslint-plugin-import` or `eslint-plugin-import-x`, when one is installed; no new dependency.
-- **Where**: a new config object at the end of `eslint.config.*` with one zone per model rule.
-  When the team already sets the rule, ESLint keeps only the last setting of a rule for a file, so add the new zones to a copy of the team's zones in the new object, team zones first and unchanged, and say so in the report.
+- **Where**: one zone per model rule, each zone naming its own `target`.
+  When the team already sets the rule, add the new zones at the end of the team's own `zones` list (in their config object, or the constant it spreads), after their zones, which stay unchanged.
+  Never copy their zones into a second object: ESLint keeps only the last setting of a rule for a file, so two copies must then be kept the same by hand.
+  When the team's object does not cover the files the new zones target, widen nothing: add a new config object at the end of `eslint.config.*` for those files only.
+  Without a team setting, add a new config object at the end of `eslint.config.*`.
 
   ```js
   {
@@ -599,6 +608,22 @@ Konsist reads the Kotlin source files, so it needs no compiled classes of the co
 - **Protect**: `**/ArchitectureTest.*` (it holds the rules and the known lists).
 
 Docs: https://docs.konsist.lemonappdev.com/writing-tests/architecture-assert
+
+## Isolation rules
+
+An `isolation` rule (inference.md) says the modules under one root do not import each other, for modules without a public API.
+The best form is one entry for all modules, so a new module is covered without a re-run:
+
+| Tool | One entry for all modules |
+|---|---|
+| eslint-plugin-boundaries | an element type with a `capture` of the module name, and one policy that forbids a module importing a module with another captured name |
+| dependency-cruiser | `from: { path: '^src/module/([^/]+)/' }`, `to: { path: '^src/module/', pathNot: '^src/module/$1/' }` |
+| ArchUnit | `slices().matching("..module.(*)..").should().notDependOnEachOther()` |
+| The team's architecture tests | one test that maps each import to its module folder and fails on another module's folder |
+
+These need one entry per module, and a new module is not checked until `drift` reports it as `uncovered` and the rule gets its entry: `import/no-restricted-paths` (a zone per module: `target` the module, `from` the root, `except` the module itself), `no-restricted-imports` (an object per module), import-linter (an `independence` contract listing the modules), Konsist.
+Say this cost in the tool question when the tool you would pick is one of them, and name the one-entry options the project has.
+Verify and baseline as for any rule of that tool: the hits equal the rule's `violations`.
 
 ## Strict and relaxed layers
 

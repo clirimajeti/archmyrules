@@ -116,6 +116,26 @@ export function boundaryProposals(edges, modules, { full = false } = {}) {
   });
 }
 
+// Modules without a public API: imports that leave a module go to shared code (follow) or into another such module
+// (against). One proposal for all of them, "modules do not import each other"; null with fewer than 2 such modules.
+export function isolationProposal(edges, modules, root, { full = false } = {}) {
+  const closed = modules.filter((m) => !m.publicApi.length);
+  if (closed.length < 2) return null;
+  let follow = 0;
+  const against = [];
+  for (const e of edges) {
+    if (!e.to || e.external) continue;
+    const source = moduleOf(e.from, modules);
+    if (!source || !closed.includes(source)) continue;
+    const target = moduleOf(e.to, modules);
+    if (target === source || (target && target.publicApi.length)) continue;
+    if (target) against.push({ from: e.from, to: e.to, line: e.line });
+    else follow++;
+  }
+  if (follow + against.length === 0) return null;
+  return proposal('isolation', '*', root ?? '', follow, against.length, against, full);
+}
+
 // Strongly connected components with more than one member (Tarjan), each sorted, list sorted.
 export function moduleCycles(dirs) {
   const next = new Map();
@@ -177,6 +197,7 @@ export function countSections(scan, packages, files, { findModules, findLayers }
       ...layerProps,
       ...(skip ? [skip] : []),
       ...boundaryProposals(edges, found.modules, { full }),
+      ...[isolationProposal(edges, found.modules, found.root, { full })].filter(Boolean),
     ];
     const pkgDirs = directions(scan.edges.filter((e) => pkgOf(e.from) === pkg), (f) => pkgOf(f)?.path ?? null);
     allPkgDirs.push(...pkgDirs);

@@ -2,7 +2,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { listFiles, toPosix } from './paths.mjs';
 
-const FEATURE_ROOTS = ['src/features', 'src/modules', 'src/domains', 'app', 'src/app'];
+const FEATURE_ROOTS = ['src/features', 'src/feature', 'src/modules', 'src/module', 'src/domains', 'src/domain', 'app', 'src/app'];
+// Top-level layer folders of a frontend `src/` (app > features or modules > shared, as in Feature-Sliced Design), top first.
+const TOP_LAYERS = ['app', 'pages', 'widgets', 'features', 'feature', 'modules', 'module', 'domains', 'domain', 'entities', 'shared'];
 const NOT_MODULES = new Set(['test', 'tests', '__tests__', 'node_modules', '__pycache__']);
 const LAYER_OF = {
   controller: 'web', api: 'web', web: 'web', rest: 'web', routes: 'web',
@@ -244,7 +246,21 @@ export function isInternalImport(edge, modules) {
 
 // ---- layers ----
 
+// A TS package whose `src/` holds two or more top-level layer folders, `shared` or a feature folder among them, is
+// layered by those folders; folder names deeper inside (a module's own `api` or `model`) are then not layers.
+function topLayers(pkg, files) {
+  const src = join_(pkg.path, 'src');
+  const kids = new Set(childDirs(files, src));
+  const found = TOP_LAYERS.filter((n) => kids.has(n));
+  if (found.length < 2 || !found.some((n) => n !== 'app' && n !== 'pages')) return null;
+  return found.map((name) => ({ name, paths: [join_(src, name)] }));
+}
+
 export function findLayers(pkg, files) {
+  if (pkg.stack === 'ts') {
+    const top = topLayers(pkg, files.map(toPosix).filter((f) => under(pkg.path, f)));
+    if (top) return top;
+  }
   const byLayer = new Map();
   for (const f of files.map(toPosix).sort()) {
     if (!under(pkg.path, f)) continue;

@@ -20,13 +20,15 @@ Per section:
   `paths` holds every folder of the module (a Java and a Kotlin tree of the same module merge into one).
   `publicApi` lists the files other modules may import: TS `index.ts` (or `.tsx`, `.js`), Python the package's `__init__.py`, JVM the files under an `api` subpackage.
   A Kotlin module without an `api` package counts every file as public, because v1 does not read `internal`.
-- `guessed`: `true` when no feature root (`src/features`, `src/modules`, `src/domains`, `app`, `src/app`, a JVM base package) was found and the modules are the top-level folders under `src/` or the package.
-- `layers`: `{ name, paths }`, named from folder names: `controller`, `api`, `web`, `rest`, `routes` give `web`; `service`, `application`, `usecase` give `application`; `domain`, `model`, `core` give `domain`; `repository`, `persistence`, `infra`, `infrastructure`, `db`, `data` give `infrastructure`.
+- `guessed`: `true` when no feature root (`src/features`, `src/modules`, `src/domains`, their singular forms `src/feature`, `src/module`, `src/domain`, then `app`, `src/app`, a JVM base package) was found and the modules are the top-level folders under `src/` or the package.
+- `layers`: `{ name, paths }`.
+  In a TS package whose `src/` holds two or more of `app`, `pages`, `widgets`, the feature roots, `entities` and `shared` (`shared` or a feature root among them), those folders are the layers, named as the folders, and folder names deeper inside (a module's own `api` or `model`) are not layers.
+  Otherwise they are named from folder names: `controller`, `api`, `web`, `rest`, `routes` give `web`; `service`, `application`, `usecase` give `application`; `domain`, `model`, `core` give `domain`; `repository`, `persistence`, `infra`, `infrastructure`, `db`, `data` give `infrastructure`.
   Layers carry no `mayDependOn`: that comes from the proposals you keep.
 - `proposals`: see below.
 - `cycles`: lists of module paths that depend on each other in a loop (strongly connected groups).
 - `cycleEdges` (with `--full`): per cycle, in the same order as `cycles`, every import edge `{ from, to, line }` between two of its modules.
-- `noPublicApi`: module paths with no public API file; they get no boundary proposal, since every import into them would count as internal.
+- `noPublicApi`: module paths with no public API file; they get no boundary proposal, since every import into them would count as internal, but the isolation proposal below.
 - `packageDirections`: `{ from, to, count }` imports from this package into other packages.
 - `unresolved`: imports in this section the scan could not resolve to a file.
 
@@ -66,6 +68,10 @@ Each proposal is `{ kind, from, to, follow, against, share, status, evidence, vi
 - **Boundary proposal** (`kind: 'boundary'`): `from` is `*`, `to` is the module path.
   `follow` counts imports from other modules into its public API, `against` imports into its internals.
   The rule it proposes: "other modules import `<module>` only through its public API".
+- **Isolation proposal** (`kind: 'isolation'`): one for the modules in `noPublicApi`, when there are two or more; `from` is `*`, `to` is the module root.
+  `follow` counts imports that leave such a module into code outside every module (shared code), `against` imports into another such module.
+  The rule it proposes: "modules under `<root>` do not import each other"; imports into a module with a public API are its boundary proposal's concern.
+  In the model it is one rule with `kind: 'isolation'` and the modules' paths; [`tools.md`](tools.md) "Isolation rules" says how each tool writes it.
 - `evidence` holds up to 20 of the `against` edges, for showing; `violations` (with `--full`) holds all of them.
   The model's rule takes `violations` as it is, because step 9 compares the tool's hits with it.
 
@@ -78,7 +84,7 @@ Names never lift a share below 0.80 into a question, and never turn an `ask` int
 
 `guessed: true` means the module list is a guess, for example one module per folder under `src/` in a flat project.
 Ask the user to confirm the root before any boundary or cycle rule uses it (SKILL.md step 6), and name the other likely root.
-Until then, boundary proposals on guessed modules count as questions, whatever their share.
+Until then, boundary and isolation proposals on guessed modules count as questions, whatever their share.
 Layer proposals do not depend on modules and keep their status.
 With nobody to answer, keep the guessed modules in the draft doc, build no boundary or cycle rule on them, and list them in the report.
 

@@ -158,3 +158,22 @@ test('guessed fallback descends a lone wrapper folder (src/mypkg/...)', () => {
   assert.equal(r.guessed, true);
   assert.deepEqual(r.modules.map((m) => m.name), ['billing', 'orders']);
 });
+
+test('src/module (singular) is a feature root; app, module and shared under src are the layers, a module\'s own api and model are not', () => {
+  const files = [
+    'src/app/plugin/x.ts', 'src/shared/util.ts',
+    'src/module/billing/api/a.ts', 'src/module/billing/model/b.ts', 'src/module/deal/c.ts',
+  ];
+  const pkg = { name: 'f', path: '', stack: 'ts' };
+  const found = findModules(pkg, files);
+  assert.deepEqual(found.modules.map((m) => m.path), ['src/module/billing', 'src/module/deal']);
+  assert.equal(found.guessed, false);
+  assert.deepEqual(findLayers(pkg, files), [
+    { name: 'app', paths: ['src/app'] }, { name: 'module', paths: ['src/module'] }, { name: 'shared', paths: ['src/shared'] },
+  ]);
+});
+
+test('top-level layers need shared or a feature folder: src/app alone keeps the folder-name layers', () => {
+  const files = ['src/app/x.ts', 'src/api/a.ts', 'src/service/s.ts'];
+  assert.deepEqual(findLayers({ name: 'f', path: '', stack: 'ts' }, files).map((l) => l.name), ['web', 'application']);
+});

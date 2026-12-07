@@ -49,7 +49,7 @@ Run alone, run every step.
 "Go ahead with your recommendations" from a user who is present is automatic mode, not this case: step 6 still asks its questions, because both modes confirm the doc.
 With nobody to answer, keep `status: draft`, build only `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules, and list everything else in the report: the 80-95% questions, guessed modules, cycles, doc conflicts, new dependencies and agent-doc edits.
 When the tool a rule needs is a new dependency, the rule waits for it: never write a home-made checker instead (a plain test or script that reads import lines), because it misses what the tool resolves and is one more thing to maintain.
-A rule in the team's own custom rule set is built only when the user picks it over the new dependency ([`references/tools.md`](references/tools.md) "Which tool"); with nobody to answer, it is an option in the report.
+A rule in the team's own custom rule set (their lint plugin, detectors or architecture tests, [`references/tools.md`](references/tools.md) "Detect") is always an option in the tool question, and is built only when the user picks it ([`references/tools.md`](references/tools.md) "Which tool"); with nobody to answer, it is an option in the report.
 A stack whose tool would be a new dependency gets no rules in that run.
 
 ## 1. Detect
@@ -157,7 +157,7 @@ Then ask in one `AskUserQuestion` call, up to 4 questions per round, recommended
 - **guessed modules**: "I took each folder under `src/` as a module: a, b, c. Is that right?", with the other likely root as an option.
 - the **`ask` proposals** (80-95%, the skip proposal included), multi-select: "Mostly followed, which should I enforce?", each with its share and violation count.
 - **cycles**: their count and edges first, then "Enforce no cycles (the N edges go into the baseline)" or "Not now".
-- each module in `noPublicApi`: "billing has no `index.ts`: name its public API, or leave billing without a boundary rule?"
+- the modules in `noPublicApi`: they get the `isolation` proposal (modules do not import each other) instead of a boundary rule; ask for a public API only when a doc names one, "billing has no `index.ts`: name its public API, or keep it isolated?"
 
 The user answers in chat or edits the block in the doc.
 Apply the answers to the block, set `status` to `confirmed` only when the user confirms, and re-render with `draft <dir>`.
@@ -299,7 +299,7 @@ The report of the pattern skill names the hand-over; archmyrules' own report (st
 
 When codemyrules drives the run, archmyrules stops after step 6 (or after the drift proposals) and hands back:
 1. **The model doc**: its path (`docs/architecture.md` or the `--doc` path) and its `status`.
-2. **Per rule**, one entry: `id`, `kind` (`layer`, `boundary` or `cycle`), `tool`, the violation count, `source` (`inferred`, `doc` or `existing`), and `needsDependency`: the package and pinned version it would add with the manifest it goes into (`eslint-plugin-boundaries@x.y.z` in `package.json` devDependencies), or `none`.
+2. **Per rule**, one entry: `id`, `kind` (`layer`, `boundary`, `isolation` or `cycle`), `tool`, the violation count, `source` (`inferred`, `doc` or `existing`), and `needsDependency`: the package and pinned version it would add with the manifest it goes into (`eslint-plugin-boundaries@x.y.z` in `package.json` devDependencies), or `none`.
    Existing rules are listed for de-duplication only; they are never built or changed.
 3. **Open questions**: the 80-95% proposals with their shares, the doc conflicts, the guessed modules, the cycles and the modules without a public API, each with the recommended answer.
 
