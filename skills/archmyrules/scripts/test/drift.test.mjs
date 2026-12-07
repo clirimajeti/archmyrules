@@ -107,3 +107,11 @@ test('CLI: exit 2 without doc or block, report with both', () => {
   assert.deepEqual(out.deadPaths, [{ ruleOrLayer: 'gone', path: 'src/gone' }]);
   assert.equal(out.fixed.length, 0);
 });
+
+test('newCycles: an isolation rule covers cycles among the modules without a public API', () => {
+  const m = model();
+  m.sections[0].rules = [{ id: 'module-isolation', kind: 'isolation', violations: [] }];
+  assert.deepEqual(drift(m, current(), scan()).newCycles, []);
+  m.sections[0].modules[0].publicApi = ['src/orders/index.ts'];
+  assert.deepEqual(drift(m, current(), scan()).newCycles, [['src/billing', 'src/orders']]);
+});

@@ -157,6 +157,8 @@ Then ask in one `AskUserQuestion` call, up to 4 questions per round, recommended
 - **guessed modules**: "I took each folder under `src/` as a module: a, b, c. Is that right?", with the other likely root as an option.
 - the **`ask` proposals** (80-95%, the skip proposal included), multi-select: "Mostly followed, which should I enforce?", each with its share and violation count.
 - **cycles**: their count and edges first, then "Enforce no cycles (the N edges go into the baseline)" or "Not now".
+- **the tool**, for each rule with more than one fit: read [`references/tools.md`](references/tools.md) "Which tool" and "Isolation rules" before you ask, and give its options with what each costs and gives; when the team has its own rule set ("Detect": a lint plugin, detectors, architecture tests), it is always one of the options.
+- **the doc and the mode**, always the last question: "Confirm and build every confirmed rule" (automatic, recommended), "Confirm and let me pick the rules" (manual), or "Not yet".
 - the modules in `noPublicApi`: they get the `isolation` proposal (modules do not import each other) instead of a boundary rule; ask for a public API only when a doc names one, "billing has no `index.ts`: name its public API, or keep it isolated?"
 
 The user answers in chat or edits the block in the doc.
@@ -170,7 +172,7 @@ Done when the doc is confirmed, or is a draft with every open question listed.
 
 ## 7. Select
 
-Ask the mode once, unless the user or codemyrules already gave it (header `Mode`):
+The mode is the answer to the last question of step 6; ask it here (header `Mode`) only when step 6 did not, and the user or codemyrules did not give it:
 - **Automatic (Recommended)**: build every confirmed rule; ask only about new dependencies and doc edits.
 - **Manual**: one multi-select `AskUserQuestion` with every confirmed rule (the `<from>-no-skip-<to>` rules of a `rule` skip proposal among them), its tool and its violation count, up to 4 options per question and 4 questions per call.
 

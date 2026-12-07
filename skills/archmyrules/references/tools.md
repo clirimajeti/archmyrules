@@ -45,7 +45,10 @@ The tool the project already runs first, then the workspace tool, then the impor
   Offer it as one option of the tool question whenever the team has such a rule set, also when an existing tool or the linter could take the rule: once per rule, recommended first, **<the tool from the table> (Recommended)**, then **a rule in <their rule set>**, each with what it costs and gives.
   It costs code the team maintains, and a home-made test sees what its helpers resolve, often import lines only; it gives no new dependency, and one test can cover every module, new ones too, where the tool needs one entry per module ("Isolation rules").
   Recommend the team's rule set instead when the tool needs one entry per module and the team's suite already has a test of the same kind (an import direction test), since a new module would otherwise go unchecked.
-  Build it only on that answer, in the rule set's own style, next to its tests of the same kind, with its baseline in the suite's own form (a list in the test, or the suite's "changed files only" check); with nobody to answer, build neither and list both in the report.
+  Build it only on that answer, in the rule set's own style, next to its tests of the same kind, reusing what the suite exports (its import reader, message helpers).
+  It checks every file of the rule's scope, not only the files a branch changed, so it also holds on the main branch and without the suite's git cache; its baseline is a list of known violations in the test, which only shrinks.
+  Never move, rename or edit the team's tests and helpers; when a value you need is private to one of their tests, copy it with a comment that names the source, or ask.
+  With nobody to answer, build neither and list both in the report.
 
 - Nx tags work between Nx projects only; layers and modules inside one project go to the TS/JS row.
 - An ESLint-based rule with open violations needs ESLint 9.24 or later, for bulk suppressions (below).

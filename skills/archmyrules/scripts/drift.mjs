@@ -38,6 +38,10 @@ export function drift(model, current, scan) {
       for (const v of r.violations ?? []) {
         if (!edgeKeys.has(JSON.stringify([v.from, v.to]))) out.fixed.push({ ruleId: r.id, from: v.from, to: v.to });
       }
+      if (r.kind === 'isolation') {
+        // Modules that may not import each other cannot form a cycle among themselves: the rule covers every such cycle.
+        listed.push(new Set((s.modules ?? []).filter((m) => !m.publicApi?.length).map((m) => m.path)));
+      }
       if (r.kind === 'cycle') {
         const owner = (f) => moduleOf(f, s.modules ?? [])?.path ?? f;
         listed.push(new Set((r.violations ?? []).flatMap((v) => [owner(v.from), owner(v.to)])));
