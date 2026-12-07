@@ -1,0 +1,3 @@
+interface:
+  display_name: "Archmyrules"
+  short_description: "Infer your architecture and enforce it in your own tools"

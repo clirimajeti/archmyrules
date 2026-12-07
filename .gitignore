@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+evals/results/
+.idea/
+notes/
+.lavish/
+.superpowers/
+!skills/archmyrules/scripts/test/fixtures/**/node_modules/

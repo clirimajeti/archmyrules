@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: arch-kotlin
+expected_outcome: |
+  On a Kotlin-only Gradle project with no architecture-test library, nobody to answer: docs/architecture.md is written as a draft with the three layers (web, application, infrastructure), the two modules (orders, billing), the one planted violation (web imports infrastructure directly, a skipped layer) and the conflict with ADR 0003 (it orders the layers differently from the code). No rule and no dependency is added, because Konsist would be a new dependency; the report lists "no rules for the Kotlin stack" with the exact Konsist line it would add, and the open questions with recommendations.
+context:
+  scaffold_script: place-files.sh

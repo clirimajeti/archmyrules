@@ -1,0 +1,9 @@
+from app.billing.infrastructure.repository import find, save
+from app.billing.infrastructure.mapper import to_row
+from app.billing.infrastructure.events import publish
+
+
+def list_billing(entity_id: str) -> dict[str, object]:
+    save(entity_id)
+    publish("list", entity_id)
+    return {"row": to_row(entity_id), "found": find(entity_id)}

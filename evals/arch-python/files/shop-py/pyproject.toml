@@ -1,0 +1,10 @@
+[project]
+name = "shop-py"
+version = "1.0.0"
+requires-python = ">=3.11"
+
+[dependency-groups]
+dev = ["import-linter==2.17"]
+
+[tool.importlinter]
+root_package = "app"

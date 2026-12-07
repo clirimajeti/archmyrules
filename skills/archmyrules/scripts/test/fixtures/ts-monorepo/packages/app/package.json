@@ -1,0 +1,1 @@
+{ "name": "@org/app", "dependencies": { "@org/lib": "*", "left-pad": "1" } }
